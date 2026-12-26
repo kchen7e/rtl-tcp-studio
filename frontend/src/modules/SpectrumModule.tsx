@@ -15,7 +15,7 @@ import {
   formatFrequency,
   formatSpan,
 } from '../radio-options'
-import type { RadioConfig, SpectrumFrame } from '../types'
+import type { Modulation, RadioConfig, SpectrumFrame } from '../types'
 import { SpectrumCanvas } from './SpectrumCanvas'
 import { TunerControls } from './TunerControls'
 
@@ -23,12 +23,14 @@ interface SpectrumModuleProps {
   config: RadioConfig
   sdrEnabled: boolean
   onTune: (config: RadioConfig) => Promise<void>
+  onModulationChange: (modulation: Modulation) => Promise<void>
 }
 
 export function SpectrumModule({
   config,
   sdrEnabled,
   onTune,
+  onModulationChange,
 }: SpectrumModuleProps) {
   const [frame, setFrame] = useState<SpectrumFrame | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
@@ -174,10 +176,11 @@ export function SpectrumModule({
         </CardHeader>
         <CardContent>
           <TunerControls
-            key={`${config.frequency_hz}-${config.modulation}`}
+            key={config.frequency_hz}
             config={config}
             disabled={!sdrEnabled}
             onTune={onTune}
+            onModulationChange={onModulationChange}
           />
         </CardContent>
       </Card>

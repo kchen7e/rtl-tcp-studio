@@ -1,19 +1,21 @@
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::{
-        State,
+        Query, State,
         ws::{Message, WebSocket, WebSocketUpgrade},
     },
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, post},
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
 use crate::{
+    catalogue::{CatalogueQuery, CatalogueRefreshReport, CatalogueResponse, CatalogueState},
     model::PlanesResponse,
-    radio::{RadioConfig, RadioState, validate_radio_config},
+    radio::{Modulation, RadioConfig, RadioState, validate_radio_config},
     receiver::{ReceiverController, ReceiverStatus},
 };
 
@@ -23,16 +25,20 @@ fn api_error(status: StatusCode, message: impl Into<String>) -> ApiError {
     (status, Json(json!({ "error": message.into() })))
 }
 
-pub fn router(receiver: ReceiverController) -> Router {
+pub fn router(receiver: ReceiverController, catalogue: CatalogueState) -> Router {
     Router::new()
         .route("/api/planes", get(get_planes))
         .route("/api/health", get(health))
         .route("/api/receiver/status", get(get_status))
         .route("/api/radio/tune", post(tune_radio))
+        .route("/api/radio/modulation", post(set_radio_modulation))
         .route("/api/radar/activate", post(activate_radar))
         .route("/api/radio/audio", get(radio_audio_socket))
         .route("/api/radio/spectrum", get(radio_spectrum_socket))
+        .route("/api/catalogue", get(get_catalogue))
+        .route("/api/catalogue/refresh", post(refresh_catalogue))
         .with_state(receiver)
+        .layer(Extension(catalogue))
 }
 
 async fn get_planes(State(receiver): State<ReceiverController>) -> Json<PlanesResponse> {
@@ -47,6 +53,29 @@ async fn get_status(State(receiver): State<ReceiverController>) -> Json<Receiver
     Json(receiver.status())
 }
 
+async fn get_catalogue(
+    Extension(catalogue): Extension<CatalogueState>,
+    Query(query): Query<CatalogueQuery>,
+) -> Result<Json<CatalogueResponse>, ApiError> {
+    catalogue
+        .list(&query)
+        .map(Json)
+        .map_err(|message| api_error(StatusCode::INTERNAL_SERVER_ERROR, message))
+}
+
+async fn refresh_catalogue(
+    Extension(catalogue): Extension<CatalogueState>,
+) -> Result<Json<CatalogueRefreshReport>, ApiError> {
+    catalogue.refresh().await.map(Json).map_err(|message| {
+        let status = if message.contains("already in progress") {
+            StatusCode::CONFLICT
+        } else {
+            StatusCode::INTERNAL_SERVER_ERROR
+        };
+        api_error(status, message)
+    })
+}
+
 async fn tune_radio(
     State(receiver): State<ReceiverController>,
     Json(config): Json<RadioConfig>,
@@ -58,6 +87,21 @@ async fn tune_radio(
         .activate_radio(config)
         .map(Json)
         .map_err(|message| api_error(StatusCode::SERVICE_UNAVAILABLE, message))
+}
+
+#[derive(Deserialize)]
+struct ModulationRequest {
+    modulation: Modulation,
+}
+
+async fn set_radio_modulation(
+    State(receiver): State<ReceiverController>,
+    Json(request): Json<ModulationRequest>,
+) -> Result<Json<ReceiverStatus>, ApiError> {
+    receiver
+        .set_modulation(request.modulation)
+        .map(Json)
+        .map_err(|message| api_error(StatusCode::CONFLICT, message))
 }
 
 async fn activate_radar(
@@ -135,7 +179,7 @@ mod tests {
     use http_body_util::BodyExt;
     use tower::ServiceExt;
 
-    use crate::{radar::RadarState, radio::Modulation};
+    use crate::{catalogue::CatalogueState, radar::RadarState, radio::Modulation};
 
     use super::*;
 
@@ -144,9 +188,14 @@ mod tests {
         ReceiverController::new(RadarState::new(), radio, false, RadioConfig::default())
     }
 
+    fn test_router(controller: ReceiverController) -> Router {
+        let catalogue = CatalogueState::open_in_memory().unwrap();
+        router(controller, catalogue)
+    }
+
     #[tokio::test]
     async fn planes_endpoint_returns_the_expected_envelope() {
-        let app = router(test_controller());
+        let app = test_router(test_controller());
         let response = app
             .oneshot(
                 Request::builder()
@@ -168,7 +217,7 @@ mod tests {
 
     #[tokio::test]
     async fn receiver_status_returns_the_initial_radio_configuration() {
-        let app = router(test_controller());
+        let app = test_router(test_controller());
         let response = app
             .oneshot(
                 Request::builder()
@@ -191,7 +240,7 @@ mod tests {
 
     #[tokio::test]
     async fn tune_rejects_an_out_of_range_frequency() {
-        let app = router(test_controller());
+        let app = test_router(test_controller());
         let response = app
             .oneshot(
                 Request::builder()
@@ -219,7 +268,7 @@ mod tests {
     #[tokio::test]
     async fn radio_and_radar_modes_can_be_switched_without_an_sdr() {
         let controller = test_controller();
-        let tune_response = router(controller.clone())
+        let tune_response = test_router(controller.clone())
             .oneshot(
                 Request::builder()
                     .method("POST")
@@ -249,7 +298,7 @@ mod tests {
         assert_eq!(payload["radio"]["frequency_hz"], 124_700_000);
         assert_eq!(payload["radio"]["modulation"], "am");
 
-        let radar_response = router(controller)
+        let radar_response = test_router(controller)
             .oneshot(
                 Request::builder()
                     .method("POST")
@@ -269,6 +318,74 @@ mod tests {
             .to_bytes();
         let payload: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(payload["mode"], "radar");
+    }
+
+    #[tokio::test]
+    async fn modulation_changes_without_retuning_the_frequency() {
+        let controller = test_controller();
+        let tune_response = test_router(controller.clone())
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/radio/tune")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "frequency_hz": 124_700_000,
+                            "modulation": "am",
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(tune_response.status(), 200);
+
+        let modulation_response = test_router(controller)
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/radio/modulation")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(json!({ "modulation": "nfm" }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(modulation_response.status(), 200);
+        let body = modulation_response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes();
+        let payload: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["mode"], "radio");
+        assert_eq!(payload["radio"]["frequency_hz"], 124_700_000);
+        assert_eq!(payload["radio"]["modulation"], "nfm");
+    }
+
+    #[tokio::test]
+    async fn catalogue_endpoint_starts_empty_with_its_sources() {
+        let app = test_router(test_controller());
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/catalogue")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), 200);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let payload: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["total"], 0);
+        assert_eq!(payload["entries"], json!([]));
+        assert_eq!(payload["sources"].as_array().unwrap().len(), 8);
     }
 
     #[test]

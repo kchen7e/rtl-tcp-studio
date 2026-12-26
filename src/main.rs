@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod api;
+mod catalogue;
 mod decoder;
 mod model;
 mod radar;
@@ -13,6 +14,7 @@ use std::{env, net::SocketAddr, path::PathBuf};
 use tower_http::services::ServeDir;
 
 use crate::{
+    catalogue::CatalogueState,
     radar::RadarState,
     radio::{RadioConfig, RadioState},
     receiver::ReceiverController,
@@ -30,7 +32,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if !index_file.is_file() {
         eprintln!(
-            "Frontend bundle not found at {}. Run `npm run build` in frontend/.",
+            "Frontend bundle not found at {}. Run `pnpm run build` in frontend/.",
             index_file.display()
         );
     }
@@ -39,8 +41,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let radio = RadioState::new(RadioConfig::default());
     let sdr_enabled = env::var_os("RADAR_DISABLE_SDR").is_none();
     let receiver = ReceiverController::new(radar, radio, sdr_enabled, RadioConfig::default());
+    let catalogue_path = env::var_os("RADAR_CATALOGUE_DB")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/catalogue.sqlite3")
+        });
+    let catalogue = CatalogueState::open(&catalogue_path).map_err(std::io::Error::other)?;
 
-    let app = api::router(receiver.clone()).fallback_service(ServeDir::new(&web_directory));
+    let app =
+        api::router(receiver.clone(), catalogue).fallback_service(ServeDir::new(&web_directory));
 
     let listener = tokio::net::TcpListener::bind(address).await?;
     let listening_address = listener.local_addr()?;

@@ -12,7 +12,6 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import {
-  FREQUENCY_PRESETS,
   MAX_FREQUENCY_HZ,
   MIN_FREQUENCY_HZ,
   MODULATION_OPTIONS,
@@ -25,6 +24,7 @@ interface TunerControlsProps {
   config: RadioConfig
   disabled?: boolean
   onTune: (config: RadioConfig) => Promise<void>
+  onModulationChange: (modulation: Modulation) => Promise<void>
 }
 
 function frequencyInputValue(frequencyHz: number): string {
@@ -35,35 +35,48 @@ export function TunerControls({
   config,
   disabled = false,
   onTune,
+  onModulationChange,
 }: TunerControlsProps) {
-  const initialPreset = FREQUENCY_PRESETS.find(
-    (preset) =>
-      preset.frequency_hz === config.frequency_hz &&
-      preset.modulation === config.modulation,
-  )
   const [frequencyMhz, setFrequencyMhz] = useState(
     frequencyInputValue(config.frequency_hz),
   )
-  const [modulation, setModulation] = useState<Modulation>(config.modulation)
-  const [selectedPresetId, setSelectedPresetId] = useState(
-    initialPreset?.id ?? 'custom',
-  )
-  const [pending, setPending] = useState(false)
+  const [frequencyPending, setFrequencyPending] = useState(false)
+  const [modulationPending, setModulationPending] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
-  const tune = async (nextConfig: RadioConfig): Promise<boolean> => {
-    setPending(true)
+  const applyFrequency = async (frequencyHz: number) => {
+    setFrequencyPending(true)
     setErrorMessage(null)
     try {
-      await onTune(nextConfig)
-      return true
+      await onTune({
+        frequency_hz: frequencyHz,
+        modulation: config.modulation,
+      })
     } catch (error) {
       setErrorMessage(
-        error instanceof Error ? error.message : 'The receiver could not tune.',
+        error instanceof Error
+          ? error.message
+          : 'The receiver could not tune.',
       )
-      return false
     } finally {
-      setPending(false)
+      setFrequencyPending(false)
+    }
+  }
+
+  const applyModulation = async (nextModulation: Modulation) => {
+    if (nextModulation === config.modulation) return
+    setModulationPending(true)
+    setErrorMessage(null)
+    try {
+      await onModulationChange(nextModulation)
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : 'The receiver could not change modulation.',
+      )
+    } finally {
+      setModulationPending(false)
     }
   }
 
@@ -83,64 +96,29 @@ export function TunerControls({
       return
     }
 
-    void tune({ frequency_hz: frequencyHz, modulation })
+    void applyFrequency(frequencyHz)
   }
 
-  const customMode = selectedPresetId === 'custom'
-  const modulationOption = getModulationOption(modulation)
-  const controlsDisabled = disabled || pending
-  const editDisabled = controlsDisabled || !customMode
+  const controlsDisabled =
+    disabled || frequencyPending || modulationPending
+  const minimumMhz = MIN_FREQUENCY_HZ / 1_000_000
+  const maximumMhz = MAX_FREQUENCY_HZ / 1_000_000
+  const frequencyNumber = Number(frequencyMhz)
+  const frequencyOutOfRange =
+    frequencyMhz.trim() !== '' &&
+    (!Number.isFinite(frequencyNumber) ||
+      frequencyNumber < minimumMhz ||
+      frequencyNumber > maximumMhz)
+  const modulationOption = getModulationOption(config.modulation)
 
   return (
     <div className="min-w-0 space-y-3">
-      <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-[minmax(0,1.35fr)_minmax(0,0.85fr)_minmax(0,0.8fr)]">
-        <div className="min-w-0 space-y-1.5">
-          <Label htmlFor="band-preset">Band preset</Label>
-          <Select
-            value={selectedPresetId}
-            disabled={controlsDisabled}
-            onValueChange={(value) => {
-              if (value === 'custom') {
-                setSelectedPresetId('custom')
-                setModulation(config.modulation)
-                return
-              }
-              const preset = FREQUENCY_PRESETS.find((item) => item.id === value)
-              if (preset) {
-                const previousPresetId = selectedPresetId
-                const previousFrequencyMhz = frequencyMhz
-                const previousModulation = modulation
-                setSelectedPresetId(preset.id)
-                setFrequencyMhz(frequencyInputValue(preset.frequency_hz))
-                setModulation(preset.modulation)
-
-                void tune({
-                  frequency_hz: preset.frequency_hz,
-                  modulation: preset.modulation,
-                }).then((success) => {
-                  if (success) return
-                  setSelectedPresetId(previousPresetId)
-                  setFrequencyMhz(previousFrequencyMhz)
-                  setModulation(previousModulation)
-                })
-              }
-            }}
-          >
-            <SelectTrigger id="band-preset" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent position="popper">
-              <SelectItem value="custom">Custom frequency and modulation</SelectItem>
-              {FREQUENCY_PRESETS.map((preset) => (
-                <SelectItem key={preset.id} value={preset.id}>
-                  {preset.label} · {preset.detail}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-
-        <form className="min-w-0 space-y-1.5" onSubmit={submitFrequency}>
+      <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,0.8fr)]">
+        <form
+          className="min-w-0 space-y-1.5"
+          onSubmit={submitFrequency}
+          noValidate
+        >
           <Label htmlFor="frequency-mhz">Frequency (MHz)</Label>
           <div className="flex gap-2">
             <Input
@@ -148,25 +126,42 @@ export function TunerControls({
               type="number"
               inputMode="decimal"
               step="0.001"
-              min={MIN_FREQUENCY_HZ / 1_000_000}
-              max={MAX_FREQUENCY_HZ / 1_000_000}
+              min={minimumMhz}
+              max={maximumMhz}
               value={frequencyMhz}
-              disabled={editDisabled}
+              disabled={controlsDisabled}
               className="min-w-0 flex-1 font-mono"
-              onChange={(event) => setFrequencyMhz(event.target.value)}
+              aria-describedby="frequency-range-tip"
+              aria-invalid={frequencyOutOfRange || undefined}
+              onChange={(event) => {
+                setFrequencyMhz(event.target.value)
+                setErrorMessage(null)
+              }}
             />
-            <Button type="submit" disabled={editDisabled} className="shrink-0">
+            <Button type="submit" disabled={controlsDisabled} className="shrink-0">
               Tune
             </Button>
           </div>
+          <p
+            id="frequency-range-tip"
+            className={
+              frequencyOutOfRange
+                ? 'text-[10px] leading-snug text-destructive'
+                : 'text-[10px] leading-snug text-muted-foreground'
+            }
+          >
+            Allowed range: {minimumMhz.toFixed(3)}–{maximumMhz.toFixed(1)} MHz
+          </p>
         </form>
 
         <div className="min-w-0 space-y-1.5">
           <Label htmlFor="modulation">Modulation</Label>
           <Select
-            value={modulation}
-            disabled={editDisabled}
-            onValueChange={(value) => setModulation(value as Modulation)}
+            value={config.modulation}
+            disabled={controlsDisabled}
+            onValueChange={(value) => {
+              void applyModulation(value as Modulation)
+            }}
           >
             <SelectTrigger id="modulation" className="w-full">
               <SelectValue />
@@ -179,16 +174,14 @@ export function TunerControls({
               ))}
             </SelectContent>
           </Select>
+          <p className="text-[10px] leading-snug text-muted-foreground">
+            {modulationPending ? 'Applying modulation…' : 'Applies immediately.'}
+          </p>
         </div>
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-        <p>
-          {modulationOption.description}{' '}
-          {customMode
-            ? 'Edit both fields, then press Tune.'
-            : 'Preset values are fixed; choose Custom to edit them.'}
-        </p>
+        <p>{modulationOption.description}</p>
         <p className="font-mono">{formatFrequency(config.frequency_hz)}</p>
       </div>
 

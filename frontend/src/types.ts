@@ -42,3 +42,58 @@ export interface SpectrumFrame {
   bin_width_hz: number
   bins: number[]
 }
+
+export interface CatalogueEntry {
+  id: number
+  source: string
+  service: string
+  service_label: string
+  region: string
+  region_label: string
+  country: string
+  country_code: string
+  subdivision: string | null
+  title: string
+  subtitle: string | null
+  frequency_hz: number | null
+  modulation: string | null
+  time_utc: string | null
+  days: string | null
+  language: string | null
+  location: string | null
+  details: string | null
+}
+
+export interface CatalogueFacet {
+  value: string
+  label: string
+  count: number
+}
+
+export interface CatalogueSourceSummary {
+  id: string
+  label: string
+  url: string
+  entry_count: number
+  last_refresh: string | null
+  last_error: string | null
+}
+
+export interface CatalogueResponse {
+  last_refresh: string | null
+  sources: CatalogueSourceSummary[]
+  total: number
+  limit: number
+  entries: CatalogueEntry[]
+  facets: {
+    services: CatalogueFacet[]
+    regions: CatalogueFacet[]
+    countries: CatalogueFacet[]
+  }
+}
+
+export interface CatalogueRefreshReport {
+  refreshed_at: string
+  total_entries: number
+  sources: CatalogueSourceSummary[]
+}

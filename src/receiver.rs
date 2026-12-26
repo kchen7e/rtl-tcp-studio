@@ -4,7 +4,7 @@ use serde::Serialize;
 
 use crate::{
     radar::RadarState,
-    radio::{RadioConfig, RadioState, RadioWorkerGuard, validate_radio_config},
+    radio::{Modulation, RadioConfig, RadioState, RadioWorkerGuard, validate_radio_config},
     sdr,
 };
 
@@ -110,6 +110,25 @@ impl ReceiverController {
         }
         inner.mode = ReceiverMode::Radio;
 
+        Ok(self.status_for(ReceiverMode::Radio))
+    }
+
+    pub fn set_modulation(&self, modulation: Modulation) -> Result<ReceiverStatus, String> {
+        let inner = self.lock_inner();
+        if inner.mode != ReceiverMode::Radio {
+            return Err("switch to Radio mode before changing modulation".to_owned());
+        }
+
+        let mut config = self.radio.config();
+        if config.modulation == modulation {
+            return Ok(self.status_for(ReceiverMode::Radio));
+        }
+        config.modulation = modulation;
+        validate_radio_config(&config)?;
+        self.radio.set_config(config);
+        if let Some(worker) = &inner.radio_worker {
+            worker.retune(config);
+        }
         Ok(self.status_for(ReceiverMode::Radio))
     }
 

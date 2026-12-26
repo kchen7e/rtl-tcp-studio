@@ -4,7 +4,7 @@ A local software-defined radio with a Rust/Axum backend and a Vite/React fronten
 using Tailwind CSS and shadcn/ui. It has three browser modules:
 
 - **Flight** — 1090 MHz ADS-B decoding, radar and aircraft table
-- **Radio** — FM, AM, SSB, CW and PM reception with live browser audio
+- **Radio** — tuner, live browser audio and the searchable frequency directory
 - **Spectrum** — live FFT spectrum and waterfall with click-to-tune
 
 Axum receives IQ data from `rtl_tcp`, performs decoding and DSP, and serves the
@@ -78,6 +78,9 @@ Audio is mono 48 kHz PCM streamed over a WebSocket. Demodulation is analogue
 only: digital voice, RDS, FM stereo decoding and digital data modes are not
 included.
 
+Changing the modulation applies immediately to the running demodulator. It does
+not change the frequency; the **Tune** button commits only the edited frequency.
+
 The Spectrum module shows a live 1.2 MHz RF slice (1024 display bins) with a
 waterfall. Tune the centre frequency to inspect another part of the spectrum;
 an RTL-SDR cannot show its full frequency range at once.
@@ -87,9 +90,58 @@ dongle and antenna. Standard R820T tuners cover roughly 24–1766 MHz. HF and
 medium-wave reception needs an upconverter or direct-sampling support, such as
 on an RTL-SDR Blog V4.
 
-Band presets are convenience examples and recognised channel conventions, not a
-live station schedule. Broadcast frequencies, especially on shortwave, change
-with time of day and season.
+## Frequency directory
+
+The Radio screen contains the **Tuner** and **Audio** cards at the top, followed
+by the **Frequency directory**. Its **Refresh data** button calls the backend,
+which downloads and stores these public, credential-free sources in SQLite:
+
+- **EiBi shortwave schedules** — seasonal medium-wave/HF broadcast schedule
+  with UTC time, active days, station, language, target region and transmitter
+  site.
+- **OurAirports airport frequencies** — airport names, type, country, region,
+  city and frequency.
+- **OnAir community FM and DAB scans** — crowd-reported FM and DAB/DAB+ channels
+  with city, station or network, report count and last-seen date.
+- **ACMA broadcast transmitters (Australia)** — official licensed AM, FM and
+  DAB transmitters, with callsign, area, state and site details.
+- **FCC licensed AM/FM (United States)** — licensed US AM and FM stations with
+  callsign, city, state, power and licensee.
+- **Ferrite fixed channel sets** — regulator-based channel plans for marine
+  VHF, amateur radio, CB/UHF CB, FRS/GMRS, PMR, weather, aviation, emergency
+  and business channels.
+- **HearHam amateur repeaters** — operational analogue FM repeaters with
+  frequency, offset, tone and location. Countries are derived from Natural
+  Earth public-domain boundaries.
+- **Ferrite amateur satellites** — FM and APRS transponder frequencies,
+  uplinks, tones and status.
+
+Data is stored at `data/catalogue.sqlite3`. Refreshing one source replaces only
+that source's rows; if a download fails, its previous rows remain and the error
+is shown in the Frequency directory. The database is created on first start and
+is ignored by Git.
+
+The browser groups results by **service → region → country** and can filter by
+service, region, country or text search. For shortwave, the region is the
+broadcast target area and the country is the broadcaster's origin country.
+On desktop widths the Tuner and Audio cards stay pinned while the directory
+scrolls underneath, so playback controls remain available. On narrower screens
+they remain in normal flow because the stacked cards would cover too much of the
+viewport.
+Entries with a supported frequency and modulation can be tuned directly and
+stay in the Radio screen. Rows are per transmitter: the same frequency and mode
+can be reused at distant sites, so selecting another row with those same values
+does not change what the receiver is tuned to. The selected row is marked
+**Tuned**. DAB and APRS are listed for reference but are disabled for tuning
+because the backend demodulates analogue audio only. Hong Kong SAR, Macao SAR
+and Taiwan Province entries are grouped under China (PRC), with the subdivision
+shown on each entry.
+
+Coverage depends on the sources: FM/AM have official listings for Australia and
+the United States but only crowd-sourced FM for many other countries. It is not
+a complete global register of every transmitter, and digital television is not
+included. The catalogue is a refreshed snapshot rather than confirmation that a
+station is on air.
 
 ## API
 
@@ -102,10 +154,15 @@ with time of day and season.
 - `GET /api/receiver/status` returns the active receiver mode and radio settings.
 - `POST /api/radio/tune` accepts `frequency_hz` and `modulation`, switches to
   Radio mode and tunes the receiver.
+- `POST /api/radio/modulation` accepts `modulation` and changes only the software
+  demodulation mode while Radio mode is active.
 - `POST /api/radar/activate` stops the radio worker and returns to Flight mode.
 - `GET /api/radio/audio` is a WebSocket of little-endian signed 16-bit mono PCM
   at 48 kHz.
 - `GET /api/radio/spectrum` is a WebSocket of JSON spectrum frames.
+- `GET /api/catalogue` returns catalogue entries, facets and source status.
+  Optional query parameters are `service`, `region`, `country`, `q` and `limit`.
+- `POST /api/catalogue/refresh` downloads and replaces the public catalogue data.
 
 The in-memory aircraft list resets when the backend restarts.
 
@@ -117,6 +174,7 @@ The in-memory aircraft list resets when the backend restarts.
 | `RADAR_WEB_DIR` | `frontend/dist` | Directory containing the built Vite files |
 | `RADAR_DISABLE_SDR` | unset | Any value disables SDR workers for UI/API development |
 | `RADAR_API_TARGET` | `http://127.0.0.1:8000` | Vite development proxy target |
+| `RADAR_CATALOGUE_DB` | `data/catalogue.sqlite3` | SQLite catalogue path |
 
 ## Checks
 
@@ -133,9 +191,9 @@ pnpm run build
 ## Layout
 
 ```text
-src/                  Axum API, ADS-B decoder, radio DSP, FFT and receiver controller
+src/                  Axum API, ADS-B decoder, radio DSP, catalogue and receiver controller
 frontend/src/         React modules and shared browser UI
-frontend/src/modules/ Flight, Radio and Spectrum modules
+frontend/src/modules/ Flight, Radio and Spectrum modules (Frequency directory is inside Radio)
 frontend/src/components/ui/  shadcn/ui components
 frontend/dist/        Generated Vite bundle served by Axum
 Cargo.toml            Rust dependencies

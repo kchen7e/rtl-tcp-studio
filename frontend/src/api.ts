@@ -1,4 +1,7 @@
 import type {
+  CatalogueRefreshReport,
+  CatalogueResponse,
+  Modulation,
   PlanesResponse,
   RadioConfig,
   ReceiverStatus,
@@ -40,8 +43,47 @@ export function tuneRadio(config: RadioConfig): Promise<ReceiverStatus> {
   })
 }
 
+export function setRadioModulation(
+  modulation: Modulation,
+): Promise<ReceiverStatus> {
+  return apiRequest<ReceiverStatus>('/api/radio/modulation', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ modulation }),
+  })
+}
+
 export function activateRadar(): Promise<ReceiverStatus> {
   return apiRequest<ReceiverStatus>('/api/radar/activate', {
+    method: 'POST',
+  })
+}
+
+export interface CatalogueFilters {
+  service?: string
+  region?: string
+  country?: string
+  q?: string
+  limit?: number
+}
+
+export function fetchCatalogue(
+  filters: CatalogueFilters = {},
+  signal?: AbortSignal,
+): Promise<CatalogueResponse> {
+  const parameters = new URLSearchParams()
+  for (const [key, value] of Object.entries(filters)) {
+    if (value !== undefined && value !== '') parameters.set(key, String(value))
+  }
+  const query = parameters.toString()
+  return apiRequest<CatalogueResponse>(
+    `/api/catalogue${query ? `?${query}` : ''}`,
+    { signal },
+  )
+}
+
+export function refreshCatalogue(): Promise<CatalogueRefreshReport> {
+  return apiRequest<CatalogueRefreshReport>('/api/catalogue/refresh', {
     method: 'POST',
   })
 }

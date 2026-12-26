@@ -16,6 +16,7 @@ import {
 import {
   activateRadar,
   fetchReceiverStatus,
+  setRadioModulation,
   tuneRadio,
 } from './api'
 import { FlightModule } from './modules/FlightModule'
@@ -25,7 +26,7 @@ import {
   formatFrequency,
   getModulationOption,
 } from './radio-options'
-import type { RadioConfig, ReceiverStatus } from './types'
+import type { Modulation, RadioConfig, ReceiverStatus } from './types'
 
 const DEFAULT_RADIO_CONFIG: RadioConfig = {
   frequency_hz: 90_900_000,
@@ -66,6 +67,12 @@ function App() {
 
   const handleTune = async (nextConfig: RadioConfig) => {
     const status = await tuneRadio(nextConfig)
+    setReceiverStatus(status)
+    setRadioConfig(status.radio)
+  }
+
+  const handleModulationChange = async (modulation: Modulation) => {
+    const status = await setRadioModulation(modulation)
     setReceiverStatus(status)
     setRadioConfig(status.radio)
   }
@@ -130,16 +137,16 @@ function App() {
         </div>
 
         <TabsList className="order-3 h-9 w-full bg-muted p-1 sm:order-none sm:w-auto">
-          <TabsTrigger value="flight" disabled={switching} className="gap-1.5 px-3 text-xs sm:text-sm">
-            <Radar aria-hidden="true" />
+          <TabsTrigger value="flight" disabled={switching} className="gap-1 px-2 text-[11px] sm:gap-1.5 sm:px-3 sm:text-sm">
+            <Radar className="hidden sm:block" aria-hidden="true" />
             Flight
           </TabsTrigger>
-          <TabsTrigger value="radio" disabled={switching} className="gap-1.5 px-3 text-xs sm:text-sm">
-            <RadioTower aria-hidden="true" />
+          <TabsTrigger value="radio" disabled={switching} className="gap-1 px-2 text-[11px] sm:gap-1.5 sm:px-3 sm:text-sm">
+            <RadioTower className="hidden sm:block" aria-hidden="true" />
             Radio
           </TabsTrigger>
-          <TabsTrigger value="spectrum" disabled={switching} className="gap-1.5 px-3 text-xs sm:text-sm">
-            <Activity aria-hidden="true" />
+          <TabsTrigger value="spectrum" disabled={switching} className="gap-1 px-2 text-[11px] sm:gap-1.5 sm:px-3 sm:text-sm">
+            <Activity className="hidden sm:block" aria-hidden="true" />
             Spectrum
           </TabsTrigger>
         </TabsList>
@@ -178,6 +185,7 @@ function App() {
           config={radioConfig}
           sdrEnabled={sdrEnabled}
           onTune={handleTune}
+          onModulationChange={handleModulationChange}
         />
       </TabsContent>
 
@@ -189,8 +197,10 @@ function App() {
           config={radioConfig}
           sdrEnabled={sdrEnabled}
           onTune={handleTune}
+          onModulationChange={handleModulationChange}
         />
       </TabsContent>
+
     </Tabs>
   )
 }

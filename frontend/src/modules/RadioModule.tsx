@@ -17,7 +17,8 @@ import {
 import { Label } from '@/components/ui/label'
 import { Slider } from '@/components/ui/slider'
 import { formatFrequency, getModulationOption } from '../radio-options'
-import type { RadioConfig } from '../types'
+import type { Modulation, RadioConfig } from '../types'
+import { DirectoryModule } from './DirectoryModule'
 import { TunerControls } from './TunerControls'
 import { useRadioAudio } from './useRadioAudio'
 
@@ -25,9 +26,15 @@ interface RadioModuleProps {
   config: RadioConfig
   sdrEnabled: boolean
   onTune: (config: RadioConfig) => Promise<void>
+  onModulationChange: (modulation: Modulation) => Promise<void>
 }
 
-export function RadioModule({ config, sdrEnabled, onTune }: RadioModuleProps) {
+export function RadioModule({
+  config,
+  sdrEnabled,
+  onTune,
+  onModulationChange,
+}: RadioModuleProps) {
   const audio = useRadioAudio()
   const modulation = getModulationOption(config.modulation)
 
@@ -52,14 +59,18 @@ export function RadioModule({ config, sdrEnabled, onTune }: RadioModuleProps) {
         </Alert>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(280px,0.75fr)]">
+      <div
+        data-radio-controls
+        className="z-20 lg:sticky lg:top-0 lg:-mx-6 lg:border-b lg:border-border lg:bg-background lg:px-6 lg:pt-4 lg:pb-3"
+      >
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(280px,0.75fr)]">
         <Card className="bg-card/80">
           <CardHeader>
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <CardTitle>Tuner</CardTitle>
                 <CardDescription>
-                  Choose a band preset or enter any frequency within the tuner range.
+                  Enter a frequency; modulation changes apply immediately.
                 </CardDescription>
               </div>
               <Badge
@@ -75,10 +86,11 @@ export function RadioModule({ config, sdrEnabled, onTune }: RadioModuleProps) {
               {formatFrequency(config.frequency_hz)}
             </div>
             <TunerControls
-              key={`${config.frequency_hz}-${config.modulation}`}
+              key={config.frequency_hz}
               config={config}
               disabled={!sdrEnabled}
               onTune={onTune}
+              onModulationChange={onModulationChange}
             />
           </CardContent>
         </Card>
@@ -136,7 +148,8 @@ export function RadioModule({ config, sdrEnabled, onTune }: RadioModuleProps) {
               start. Volume is applied locally in the browser.
             </p>
           </CardContent>
-        </Card>
+          </Card>
+        </div>
       </div>
 
       <p className="text-xs leading-relaxed text-muted-foreground">
@@ -145,6 +158,10 @@ export function RadioModule({ config, sdrEnabled, onTune }: RadioModuleProps) {
         roughly 24–1766 MHz; HF and medium-wave reception needs an RTL-SDR with
         an HF upconverter or direct-sampling support.
       </p>
+
+      <div className="mt-2 border-t border-border pt-5">
+        <DirectoryModule config={config} sdrEnabled={sdrEnabled} onTune={onTune} />
+      </div>
     </div>
   )
 }
