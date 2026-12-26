@@ -1,0 +1,3 @@
+# Trust the committed lockfile and allow the currently pinned package versions.
+# This was needed because several packages were published less than 24 hours ago.
+minimumReleaseAge: 0

@@ -1,10 +1,17 @@
-# Python-generated files
-__pycache__/
-*.py[oc]
-build/
-dist/
-wheels/
-*.egg-info
+# Rust build output and local dependency cache
+/target/
+/.cargo-home/
 
-# Virtual environments
-.venv
+# JavaScript dependencies, build output and package-manager caches
+node_modules/
+dist/
+.npm-cache/
+.pnpm-store/
+.pnpm-cache/
+
+# Local environment overrides
+.env
+.env.local
+
+# macOS
+.DS_Store

@@ -1,0 +1,143 @@
+# Coomera SDR
+
+A local software-defined radio with a Rust/Axum backend and a Vite/React frontend
+using Tailwind CSS and shadcn/ui. It has three browser modules:
+
+- **Flight** — 1090 MHz ADS-B decoding, radar and aircraft table
+- **Radio** — FM, AM, SSB, CW and PM reception with live browser audio
+- **Spectrum** — live FFT spectrum and waterfall with click-to-tune
+
+Axum receives IQ data from `rtl_tcp`, performs decoding and DSP, and serves the
+static Vite bundle. The browser handles the interface and Canvas drawing.
+
+## Requirements
+
+- Rust (the project builds with Rust 1.103)
+- Node.js and pnpm
+- `rtl_tcp` from librtlsdr
+- An RTL-SDR receiver for live data
+
+## Build and run
+
+Build the frontend first:
+
+```sh
+cd frontend
+pnpm install
+pnpm run build
+cd ..
+```
+
+Then build and start the backend:
+
+```sh
+cargo run --release
+```
+
+Open <http://127.0.0.1:8000>. Vite has already emitted `frontend/dist`; Axum
+serves those files directly, so no Node process is needed at runtime.
+
+The backend launches `rtl_tcp` on startup and stops it on shutdown. Flight mode
+requests 2.0 MSPS at 1090 MHz with manual gain set to 49.6 dB. Radio and Spectrum
+use 1.2 MSPS with automatic gain.
+
+To try the UI or API without an SDR receiver:
+
+```sh
+RADAR_DISABLE_SDR=1 cargo run
+```
+
+## Development
+
+Run the backend on port 8000:
+
+```sh
+cargo run
+```
+
+In another terminal, start Vite:
+
+```sh
+cd frontend
+pnpm run dev
+```
+
+Open <http://127.0.0.1:5173>. Vite proxies `/api` requests to the Axum backend,
+including the audio and spectrum WebSockets.
+
+## Receiver modes
+
+There is one tuner and therefore one receive mode at a time. Flight uses the
+RTL-SDR at 1090 MHz; Radio and Spectrum retune the same dongle to the selected
+frequency. Switching to Radio or Spectrum pauses ADS-B reception. Returning to
+Flight restarts the 1090 MHz worker. Aircraft previously received remain in the
+30-minute window, but their ages continue to increase while the radar is paused.
+
+Supported demodulation modes are WFM, NFM, AM, USB, LSB, CW and analogue PM.
+Audio is mono 48 kHz PCM streamed over a WebSocket. Demodulation is analogue
+only: digital voice, RDS, FM stereo decoding and digital data modes are not
+included.
+
+The Spectrum module shows a live 1.2 MHz RF slice (1024 display bins) with a
+waterfall. Tune the centre frequency to inspect another part of the spectrum;
+an RTL-SDR cannot show its full frequency range at once.
+
+The accepted tuning range is 0.5–1766 MHz, but real reception depends on the
+dongle and antenna. Standard R820T tuners cover roughly 24–1766 MHz. HF and
+medium-wave reception needs an upconverter or direct-sampling support, such as
+on an RTL-SDR Blog V4.
+
+Band presets are convenience examples and recognised channel conventions, not a
+live station schedule. Broadcast frequencies, especially on shortwave, change
+with time of day and season.
+
+## API
+
+- `GET /api/health` returns `{"status":"ok"}`.
+- `GET /api/planes` returns the aircraft currently within the 30-minute window.
+  The response contains `count`, `window_mins`, and a `planes` array. Each plane
+  includes `icao`, `callsign`, `altitude`, `latitude`, `longitude`,
+  `groundspeed`, `track`, `msgs`, `first_seen`, `last_seen`, `trail`, and
+  `age_sec`.
+- `GET /api/receiver/status` returns the active receiver mode and radio settings.
+- `POST /api/radio/tune` accepts `frequency_hz` and `modulation`, switches to
+  Radio mode and tunes the receiver.
+- `POST /api/radar/activate` stops the radio worker and returns to Flight mode.
+- `GET /api/radio/audio` is a WebSocket of little-endian signed 16-bit mono PCM
+  at 48 kHz.
+- `GET /api/radio/spectrum` is a WebSocket of JSON spectrum frames.
+
+The in-memory aircraft list resets when the backend restarts.
+
+## Configuration
+
+| Environment variable | Default | Purpose |
+| --- | --- | --- |
+| `RADAR_ADDR` | `127.0.0.1:8000` | Backend listening address |
+| `RADAR_WEB_DIR` | `frontend/dist` | Directory containing the built Vite files |
+| `RADAR_DISABLE_SDR` | unset | Any value disables SDR workers for UI/API development |
+| `RADAR_API_TARGET` | `http://127.0.0.1:8000` | Vite development proxy target |
+
+## Checks
+
+```sh
+cargo fmt --all -- --check
+cargo test
+cargo clippy --all-targets -- -D warnings
+
+cd frontend
+pnpm run lint
+pnpm run build
+```
+
+## Layout
+
+```text
+src/                  Axum API, ADS-B decoder, radio DSP, FFT and receiver controller
+frontend/src/         React modules and shared browser UI
+frontend/src/modules/ Flight, Radio and Spectrum modules
+frontend/src/components/ui/  shadcn/ui components
+frontend/dist/        Generated Vite bundle served by Axum
+Cargo.toml            Rust dependencies
+frontend/package.json Frontend dependencies and scripts
+```

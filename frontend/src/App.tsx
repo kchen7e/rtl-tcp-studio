@@ -1,0 +1,198 @@
+import { useEffect, useState } from 'react'
+import { Activity, Radar, RadioTower } from 'lucide-react'
+
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+} from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
+import {
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from '@/components/ui/tabs'
+import {
+  activateRadar,
+  fetchReceiverStatus,
+  tuneRadio,
+} from './api'
+import { FlightModule } from './modules/FlightModule'
+import { RadioModule } from './modules/RadioModule'
+import { SpectrumModule } from './modules/SpectrumModule'
+import {
+  formatFrequency,
+  getModulationOption,
+} from './radio-options'
+import type { RadioConfig, ReceiverStatus } from './types'
+
+const DEFAULT_RADIO_CONFIG: RadioConfig = {
+  frequency_hz: 90_900_000,
+  modulation: 'wfm',
+}
+
+type ModuleId = 'flight' | 'radio' | 'spectrum'
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : 'The receiver could not switch mode.'
+}
+
+function App() {
+  const [activeModule, setActiveModule] = useState<ModuleId>('flight')
+  const [receiverStatus, setReceiverStatus] = useState<ReceiverStatus | null>(null)
+  const [radioConfig, setRadioConfig] = useState<RadioConfig>(DEFAULT_RADIO_CONFIG)
+  const [switching, setSwitching] = useState(false)
+  const [switchError, setSwitchError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+
+    fetchReceiverStatus()
+      .then((status) => {
+        if (cancelled) return
+        setReceiverStatus(status)
+        setRadioConfig(status.radio)
+        if (status.mode === 'radio') setActiveModule('radio')
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) setSwitchError(errorText(error))
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const handleTune = async (nextConfig: RadioConfig) => {
+    const status = await tuneRadio(nextConfig)
+    setReceiverStatus(status)
+    setRadioConfig(status.radio)
+  }
+
+  const handleModuleChange = async (value: string) => {
+    const nextModule = value as ModuleId
+    if (nextModule === activeModule || switching) return
+
+    setSwitchError(null)
+
+    if (nextModule !== 'flight' && receiverStatus?.mode === 'radio') {
+      setActiveModule(nextModule)
+      return
+    }
+    if (nextModule === 'flight' && receiverStatus?.mode === 'radar') {
+      setActiveModule('flight')
+      return
+    }
+
+    setSwitching(true)
+    try {
+      const status =
+        nextModule === 'flight'
+          ? await activateRadar()
+          : await tuneRadio(radioConfig)
+      setReceiverStatus(status)
+      setRadioConfig(status.radio)
+      setActiveModule(nextModule)
+    } catch (error) {
+      setSwitchError(errorText(error))
+    } finally {
+      setSwitching(false)
+    }
+  }
+
+  const sdrEnabled = receiverStatus?.sdr_enabled ?? false
+  const headerStatus = switching
+    ? 'Switching…'
+    : activeModule === 'flight'
+      ? 'ADS-B mode'
+      : `${getModulationOption(radioConfig.modulation).label} · ${formatFrequency(radioConfig.frequency_hz)}`
+
+  return (
+    <Tabs
+      value={activeModule}
+      onValueChange={(value) => void handleModuleChange(value)}
+      className="flex h-dvh min-w-[320px] flex-col gap-0 overflow-hidden bg-background text-foreground max-lg:h-auto max-lg:min-h-dvh max-lg:overflow-visible"
+    >
+      <header className="flex flex-none flex-wrap items-center gap-x-5 gap-y-2 border-b border-border bg-[#0b1324] px-5 py-2.5 max-sm:px-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="grid size-9 flex-none place-items-center rounded-[10px] bg-primary/12 max-sm:size-8">
+            <RadioTower className="size-5 text-primary max-sm:size-[18px]" aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <h1 className="text-[17px] leading-tight font-semibold tracking-[-0.01em] text-slate-50 max-sm:text-[15px]">
+              Coomera SDR
+            </h1>
+            <p className="text-[11px] leading-snug text-muted-foreground max-sm:text-[10px]">
+              ADS-B radar · FM/AM radio · RF spectrum
+            </p>
+          </div>
+        </div>
+
+        <TabsList className="order-3 h-9 w-full bg-muted p-1 sm:order-none sm:w-auto">
+          <TabsTrigger value="flight" disabled={switching} className="gap-1.5 px-3 text-xs sm:text-sm">
+            <Radar aria-hidden="true" />
+            Flight
+          </TabsTrigger>
+          <TabsTrigger value="radio" disabled={switching} className="gap-1.5 px-3 text-xs sm:text-sm">
+            <RadioTower aria-hidden="true" />
+            Radio
+          </TabsTrigger>
+          <TabsTrigger value="spectrum" disabled={switching} className="gap-1.5 px-3 text-xs sm:text-sm">
+            <Activity aria-hidden="true" />
+            Spectrum
+          </TabsTrigger>
+        </TabsList>
+
+        <div className="order-2 ml-auto flex flex-none items-center sm:order-none">
+          <Badge
+            variant="outline"
+            className="max-w-[52vw] truncate border-primary/30 bg-primary/10 font-mono text-primary"
+          >
+            {headerStatus}
+          </Badge>
+        </div>
+      </header>
+
+      {switchError && (
+        <div className="flex-none px-4 pt-3 sm:px-6">
+          <Alert variant="destructive">
+            <AlertTitle>Receiver switch failed</AlertTitle>
+            <AlertDescription>{switchError}</AlertDescription>
+          </Alert>
+        </div>
+      )}
+
+      <TabsContent
+        value="flight"
+        className="m-0 flex min-h-0 flex-1 flex-col overflow-hidden"
+      >
+        <FlightModule />
+      </TabsContent>
+
+      <TabsContent
+        value="radio"
+        className="m-0 flex min-h-0 flex-1 flex-col overflow-y-auto"
+      >
+        <RadioModule
+          config={radioConfig}
+          sdrEnabled={sdrEnabled}
+          onTune={handleTune}
+        />
+      </TabsContent>
+
+      <TabsContent
+        value="spectrum"
+        className="m-0 flex min-h-0 flex-1 flex-col overflow-y-auto"
+      >
+        <SpectrumModule
+          config={radioConfig}
+          sdrEnabled={sdrEnabled}
+          onTune={handleTune}
+        />
+      </TabsContent>
+    </Tabs>
+  )
+}
+
+export default App
