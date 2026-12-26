@@ -4,7 +4,10 @@ use serde::Serialize;
 
 use crate::{
     radar::RadarState,
-    radio::{Modulation, RadioConfig, RadioState, RadioWorkerGuard, validate_radio_config},
+    radio::{
+        Modulation, RadioConfig, RadioSettings, RadioState, RadioWorkerGuard,
+        validate_radio_config, validate_radio_settings,
+    },
     sdr,
 };
 
@@ -19,6 +22,7 @@ pub enum ReceiverMode {
 pub struct ReceiverStatus {
     pub mode: ReceiverMode,
     pub radio: RadioConfig,
+    pub settings: RadioSettings,
     pub sdr_enabled: bool,
 }
 
@@ -72,6 +76,7 @@ impl ReceiverController {
         ReceiverStatus {
             mode,
             radio: self.radio.config(),
+            settings: self.radio.settings(),
             sdr_enabled: self.sdr_enabled,
         }
     }
@@ -93,11 +98,18 @@ impl ReceiverController {
         validate_radio_config(&config)?;
 
         let mut inner = self.lock_inner();
+        let previous_modulation = self.radio.config().modulation;
         self.radio.set_config(config);
+        let mut settings = self.radio.settings();
+        if config.modulation != previous_modulation {
+            settings.bandwidth_hz = None;
+        }
+        validate_radio_settings(&settings, config.modulation)?;
+        self.radio.set_settings(settings);
 
         if inner.mode == ReceiverMode::Radio {
             if let Some(worker) = &inner.radio_worker {
-                worker.retune(config);
+                worker.update(config, settings);
             }
             return Ok(self.status_for(ReceiverMode::Radio));
         }
@@ -106,7 +118,11 @@ impl ReceiverController {
             if let Some(worker) = inner.radar_worker.take() {
                 worker.stop();
             }
-            inner.radio_worker = Some(RadioWorkerGuard::start(self.radio.clone(), config));
+            inner.radio_worker = Some(RadioWorkerGuard::start(
+                self.radio.clone(),
+                config,
+                settings,
+            ));
         }
         inner.mode = ReceiverMode::Radio;
 
@@ -124,10 +140,29 @@ impl ReceiverController {
             return Ok(self.status_for(ReceiverMode::Radio));
         }
         config.modulation = modulation;
+        let mut settings = self.radio.settings();
+        settings.bandwidth_hz = None;
         validate_radio_config(&config)?;
+        validate_radio_settings(&settings, modulation)?;
         self.radio.set_config(config);
+        self.radio.set_settings(settings);
         if let Some(worker) = &inner.radio_worker {
-            worker.retune(config);
+            worker.update(config, settings);
+        }
+        Ok(self.status_for(ReceiverMode::Radio))
+    }
+
+    pub fn set_settings(&self, settings: RadioSettings) -> Result<ReceiverStatus, String> {
+        let inner = self.lock_inner();
+        if inner.mode != ReceiverMode::Radio {
+            return Err("switch to Radio mode before changing reception settings".to_owned());
+        }
+
+        let config = self.radio.config();
+        validate_radio_settings(&settings, config.modulation)?;
+        self.radio.set_settings(settings);
+        if let Some(worker) = &inner.radio_worker {
+            worker.update(config, settings);
         }
         Ok(self.status_for(ReceiverMode::Radio))
     }

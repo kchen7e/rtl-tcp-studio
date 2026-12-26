@@ -28,11 +28,19 @@ export interface RadioConfig {
   modulation: Modulation
 }
 
+export interface RadioSettings {
+  gain_tenths_db: number | null
+  squelch_db: number | null
+  bandwidth_hz: number | null
+  deemphasis_us: number | null
+}
+
 export type ReceiverMode = 'radar' | 'radio'
 
 export interface ReceiverStatus {
   mode: ReceiverMode
   radio: RadioConfig
+  settings: RadioSettings
   sdr_enabled: boolean
 }
 

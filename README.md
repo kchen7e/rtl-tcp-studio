@@ -39,7 +39,8 @@ serves those files directly, so no Node process is needed at runtime.
 
 The backend launches `rtl_tcp` on startup and stops it on shutdown. Flight mode
 requests 2.0 MSPS at 1090 MHz with manual gain set to 49.6 dB. Radio and Spectrum
-use 1.2 MSPS with automatic gain.
+use 1.2 MSPS with automatic gain by default; tuner gain can be switched to a
+manual step in the reception settings.
 
 To try the UI or API without an SDR receiver:
 
@@ -80,6 +81,17 @@ included.
 
 Changing the modulation applies immediately to the running demodulator. It does
 not change the frequency; the **Tune** button commits only the edited frequency.
+
+The reception settings also apply immediately without retuning:
+
+- **Tuner gain** — automatic or a supported manual RTL-SDR gain step.
+- **Squelch** — mutes audio when the estimated channel SNR stays below the
+  selected threshold. It uses the centre of the FFT spectrum, with a short hold
+  tail to avoid chatter.
+- **Audio bandwidth** — a narrower or mode-default low-pass filter. Available
+  choices follow the active modulation.
+- **FM de-emphasis** — off, 50 µs (Australia/Europe) or 75 µs (Americas) for
+  WFM broadcast. It is hidden outside WFM.
 
 The Spectrum module shows a live 1.2 MHz RF slice (1024 display bins) with a
 waterfall. Tune the centre frequency to inspect another part of the spectrum;
@@ -156,6 +168,9 @@ station is on air.
   Radio mode and tunes the receiver.
 - `POST /api/radio/modulation` accepts `modulation` and changes only the software
   demodulation mode while Radio mode is active.
+- `POST /api/radio/settings` accepts `gain_tenths_db`, `squelch_db`,
+  `bandwidth_hz` and `deemphasis_us` and applies reception settings without
+  retuning the frequency.
 - `POST /api/radar/activate` stops the radio worker and returns to Flight mode.
 - `GET /api/radio/audio` is a WebSocket of little-endian signed 16-bit mono PCM
   at 48 kHz.

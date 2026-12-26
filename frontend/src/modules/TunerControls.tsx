@@ -15,16 +15,23 @@ import {
   MAX_FREQUENCY_HZ,
   MIN_FREQUENCY_HZ,
   MODULATION_OPTIONS,
+  SQUELCH_OPTIONS_DB,
+  TUNER_GAIN_OPTIONS_TENTHS_DB,
+  bandwidthOptionsHz,
+  defaultBandwidthHz,
+  formatBandwidth,
   formatFrequency,
   getModulationOption,
 } from '../radio-options'
-import type { Modulation, RadioConfig } from '../types'
+import type { Modulation, RadioConfig, RadioSettings } from '../types'
 
 interface TunerControlsProps {
   config: RadioConfig
+  settings: RadioSettings
   disabled?: boolean
   onTune: (config: RadioConfig) => Promise<void>
   onModulationChange: (modulation: Modulation) => Promise<void>
+  onSettingsChange: (settings: RadioSettings) => Promise<void>
 }
 
 function frequencyInputValue(frequencyHz: number): string {
@@ -33,15 +40,18 @@ function frequencyInputValue(frequencyHz: number): string {
 
 export function TunerControls({
   config,
+  settings,
   disabled = false,
   onTune,
   onModulationChange,
+  onSettingsChange,
 }: TunerControlsProps) {
   const [frequencyMhz, setFrequencyMhz] = useState(
     frequencyInputValue(config.frequency_hz),
   )
   const [frequencyPending, setFrequencyPending] = useState(false)
   const [modulationPending, setModulationPending] = useState(false)
+  const [settingsPending, setSettingsPending] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
   const applyFrequency = async (frequencyHz: number) => {
@@ -80,6 +90,34 @@ export function TunerControls({
     }
   }
 
+  const applySettings = async (nextSettings: RadioSettings) => {
+    if (
+      nextSettings.gain_tenths_db === settings.gain_tenths_db &&
+      nextSettings.squelch_db === settings.squelch_db &&
+      nextSettings.bandwidth_hz === settings.bandwidth_hz &&
+      nextSettings.deemphasis_us === settings.deemphasis_us
+    ) {
+      return
+    }
+    setSettingsPending(true)
+    setErrorMessage(null)
+    try {
+      await onSettingsChange(nextSettings)
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : 'The receiver could not apply the reception settings.',
+      )
+    } finally {
+      setSettingsPending(false)
+    }
+  }
+
+  const updateSettings = (patch: Partial<RadioSettings>) => {
+    void applySettings({ ...settings, ...patch })
+  }
+
   const submitFrequency = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const megahertz = Number(frequencyMhz)
@@ -100,7 +138,7 @@ export function TunerControls({
   }
 
   const controlsDisabled =
-    disabled || frequencyPending || modulationPending
+    disabled || frequencyPending || modulationPending || settingsPending
   const minimumMhz = MIN_FREQUENCY_HZ / 1_000_000
   const maximumMhz = MAX_FREQUENCY_HZ / 1_000_000
   const frequencyNumber = Number(frequencyMhz)
@@ -110,6 +148,8 @@ export function TunerControls({
       frequencyNumber < minimumMhz ||
       frequencyNumber > maximumMhz)
   const modulationOption = getModulationOption(config.modulation)
+  const bandwidthOptions = bandwidthOptionsHz(config.modulation)
+  const defaultBandwidth = defaultBandwidthHz(config.modulation)
 
   return (
     <div className="min-w-0 space-y-3">
@@ -178,6 +218,135 @@ export function TunerControls({
             {modulationPending ? 'Applying modulation…' : 'Applies immediately.'}
           </p>
         </div>
+      </div>
+
+      <div className="min-w-0 space-y-2">
+        <p className="text-[11px] font-medium text-muted-foreground">
+          Reception settings
+        </p>
+        <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="min-w-0 space-y-1.5">
+            <Label htmlFor="tuner-gain">Tuner gain</Label>
+            <Select
+              value={
+                settings.gain_tenths_db == null
+                  ? 'auto'
+                  : String(settings.gain_tenths_db)
+              }
+              disabled={controlsDisabled}
+              onValueChange={(value) =>
+                updateSettings({
+                  gain_tenths_db: value === 'auto' ? null : Number(value),
+                })
+              }
+            >
+              <SelectTrigger id="tuner-gain" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent position="popper">
+                <SelectItem value="auto">Automatic</SelectItem>
+                {TUNER_GAIN_OPTIONS_TENTHS_DB.map((tenths) => (
+                  <SelectItem key={tenths} value={String(tenths)}>
+                    {(tenths / 10).toFixed(1)} dB
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="min-w-0 space-y-1.5">
+            <Label htmlFor="squelch">Squelch</Label>
+            <Select
+              value={
+                settings.squelch_db == null
+                  ? 'off'
+                  : String(settings.squelch_db)
+              }
+              disabled={controlsDisabled}
+              onValueChange={(value) =>
+                updateSettings({
+                  squelch_db: value === 'off' ? null : Number(value),
+                })
+              }
+            >
+              <SelectTrigger id="squelch" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent position="popper">
+                <SelectItem value="off">Off</SelectItem>
+                {SQUELCH_OPTIONS_DB.map((decibels) => (
+                  <SelectItem key={decibels} value={String(decibels)}>
+                    {decibels} dB SNR
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="min-w-0 space-y-1.5">
+            <Label htmlFor="bandwidth">Audio bandwidth</Label>
+            <Select
+              value={
+                settings.bandwidth_hz == null
+                  ? 'auto'
+                  : String(settings.bandwidth_hz)
+              }
+              disabled={controlsDisabled}
+              onValueChange={(value) =>
+                updateSettings({
+                  bandwidth_hz: value === 'auto' ? null : Number(value),
+                })
+              }
+            >
+              <SelectTrigger id="bandwidth" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent position="popper">
+                <SelectItem value="auto">
+                  Auto ({formatBandwidth(defaultBandwidth)})
+                </SelectItem>
+                {bandwidthOptions.map((bandwidth) => (
+                  <SelectItem key={bandwidth} value={String(bandwidth)}>
+                    {formatBandwidth(bandwidth)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          {config.modulation === 'wfm' && (
+            <div className="min-w-0 space-y-1.5">
+              <Label htmlFor="deemphasis">FM de-emphasis</Label>
+              <Select
+                value={
+                  settings.deemphasis_us == null
+                    ? 'off'
+                    : String(settings.deemphasis_us)
+                }
+                disabled={controlsDisabled}
+                onValueChange={(value) =>
+                  updateSettings({
+                    deemphasis_us: value === 'off' ? null : Number(value),
+                  })
+                }
+              >
+                <SelectTrigger id="deemphasis" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  <SelectItem value="off">Off</SelectItem>
+                  <SelectItem value="50">50 µs · AU / EU</SelectItem>
+                  <SelectItem value="75">75 µs · Americas</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+        </div>
+        <p className="text-[10px] leading-snug text-muted-foreground">
+          {settingsPending
+            ? 'Applying reception settings…'
+            : 'Changes apply immediately. Squelch uses estimated channel SNR.'}
+        </p>
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">

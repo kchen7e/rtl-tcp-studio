@@ -41,6 +41,18 @@ pub enum Modulation {
 }
 
 impl Modulation {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Wfm => "WFM",
+            Self::Nfm => "NFM",
+            Self::Am => "AM",
+            Self::Usb => "USB",
+            Self::Lsb => "LSB",
+            Self::Cw => "CW",
+            Self::Pm => "PM",
+        }
+    }
+
     fn cutoff_hz(self) -> f32 {
         match self {
             Self::Wfm => 15_000.0,
@@ -48,6 +60,16 @@ impl Modulation {
             Self::Am => 5_000.0,
             Self::Usb | Self::Lsb => 3_000.0,
             Self::Cw => 650.0,
+        }
+    }
+
+    fn rf_bandwidth_hz(self) -> f32 {
+        match self {
+            Self::Wfm => 180_000.0,
+            Self::Nfm | Self::Pm => 12_500.0,
+            Self::Am => 10_000.0,
+            Self::Usb | Self::Lsb => 4_000.0,
+            Self::Cw => 1_000.0,
         }
     }
 }
@@ -65,6 +87,65 @@ impl Default for RadioConfig {
             modulation: Modulation::Wfm,
         }
     }
+}
+
+pub const TUNER_GAIN_TENTHS_DB: [u16; 29] = [
+    0, 9, 14, 27, 37, 77, 87, 125, 144, 157, 166, 197, 207, 229, 254, 280, 297, 328, 338, 364, 372,
+    386, 402, 421, 434, 439, 445, 480, 496,
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RadioSettings {
+    #[serde(default)]
+    pub gain_tenths_db: Option<u16>,
+    #[serde(default)]
+    pub squelch_db: Option<u8>,
+    #[serde(default)]
+    pub bandwidth_hz: Option<u32>,
+    #[serde(default)]
+    pub deemphasis_us: Option<u16>,
+}
+
+impl Default for RadioSettings {
+    fn default() -> Self {
+        Self {
+            gain_tenths_db: None,
+            squelch_db: None,
+            bandwidth_hz: None,
+            deemphasis_us: Some(50),
+        }
+    }
+}
+
+pub fn validate_radio_settings(
+    settings: &RadioSettings,
+    modulation: Modulation,
+) -> Result<(), String> {
+    if let Some(gain) = settings.gain_tenths_db
+        && !TUNER_GAIN_TENTHS_DB.contains(&gain)
+    {
+        return Err("gain is not one of the supported tuner gain steps".to_owned());
+    }
+    if let Some(squelch) = settings.squelch_db
+        && squelch > 30
+    {
+        return Err("squelch threshold must be between 0 and 30 dB".to_owned());
+    }
+    if let Some(bandwidth) = settings.bandwidth_hz {
+        let maximum = modulation.cutoff_hz() as u32;
+        if !(200..=maximum).contains(&bandwidth) {
+            return Err(format!(
+                "bandwidth for {} must be between 200 and {maximum} Hz",
+                modulation.label()
+            ));
+        }
+    }
+    if let Some(deemphasis) = settings.deemphasis_us
+        && !matches!(deemphasis, 50 | 75)
+    {
+        return Err("de-emphasis must be 50 or 75 microseconds".to_owned());
+    }
+    Ok(())
 }
 
 pub fn validate_radio_config(config: &RadioConfig) -> Result<(), String> {
@@ -87,6 +168,7 @@ pub struct SpectrumFrame {
 #[derive(Clone)]
 pub struct RadioState {
     config: Arc<Mutex<RadioConfig>>,
+    settings: Arc<Mutex<RadioSettings>>,
     spectrum_tx: broadcast::Sender<Arc<SpectrumFrame>>,
     audio_tx: broadcast::Sender<Arc<Vec<u8>>>,
 }
@@ -97,6 +179,7 @@ impl RadioState {
         let (audio_tx, _) = broadcast::channel(64);
         Self {
             config: Arc::new(Mutex::new(config)),
+            settings: Arc::new(Mutex::new(RadioSettings::default())),
             spectrum_tx,
             audio_tx,
         }
@@ -116,6 +199,20 @@ impl RadioState {
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = config;
     }
 
+    pub fn settings(&self) -> RadioSettings {
+        *self
+            .settings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub fn set_settings(&self, settings: RadioSettings) {
+        *self
+            .settings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = settings;
+    }
+
     pub fn subscribe_spectrum(&self) -> broadcast::Receiver<Arc<SpectrumFrame>> {
         self.spectrum_tx.subscribe()
     }
@@ -128,12 +225,22 @@ impl RadioState {
 pub struct RadioWorkerGuard {
     stop: Arc<AtomicBool>,
     connection: Arc<Mutex<Option<TcpStream>>>,
-    command_tx: Sender<RadioConfig>,
+    command_tx: Sender<RadioUpdate>,
     thread: Option<JoinHandle<()>>,
 }
 
+#[derive(Clone, Copy)]
+struct RadioUpdate {
+    config: RadioConfig,
+    settings: RadioSettings,
+}
+
 impl RadioWorkerGuard {
-    pub fn start(state: RadioState, initial_config: RadioConfig) -> Self {
+    pub fn start(
+        state: RadioState,
+        initial_config: RadioConfig,
+        initial_settings: RadioSettings,
+    ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let connection = Arc::new(Mutex::new(None));
         let (command_tx, command_rx) = mpsc::channel();
@@ -150,6 +257,7 @@ impl RadioWorkerGuard {
                     thread_connection,
                     command_rx,
                     initial_config,
+                    initial_settings,
                 ) && !thread_stop.load(Ordering::Relaxed)
                 {
                     eprintln!("Radio worker stopped: {error}");
@@ -165,8 +273,8 @@ impl RadioWorkerGuard {
         }
     }
 
-    pub fn retune(&self, config: RadioConfig) {
-        let _ = self.command_tx.send(config);
+    pub fn update(&self, config: RadioConfig, settings: RadioSettings) {
+        let _ = self.command_tx.send(RadioUpdate { config, settings });
     }
 
     fn shutdown_worker(&mut self) {
@@ -198,8 +306,9 @@ fn run_radio_worker(
     state: RadioState,
     stop: Arc<AtomicBool>,
     connection: Arc<Mutex<Option<TcpStream>>>,
-    command_rx: Receiver<RadioConfig>,
+    command_rx: Receiver<RadioUpdate>,
     initial_config: RadioConfig,
+    initial_settings: RadioSettings,
 ) -> Result<(), String> {
     let _ = Command::new("killall")
         .args(["-9", "rtl_tcp"])
@@ -215,7 +324,14 @@ fn run_radio_worker(
         if stop.load(Ordering::Relaxed) {
             return Ok(());
         }
-        receive_radio_samples(state, &stop, &connection, command_rx, initial_config)
+        receive_radio_samples(
+            state,
+            &stop,
+            &connection,
+            command_rx,
+            initial_config,
+            initial_settings,
+        )
     })();
 
     stop_rtl_tcp(&mut process);
@@ -239,8 +355,9 @@ fn receive_radio_samples(
     state: RadioState,
     stop: &AtomicBool,
     connection: &Mutex<Option<TcpStream>>,
-    command_rx: Receiver<RadioConfig>,
+    command_rx: Receiver<RadioUpdate>,
     initial_config: RadioConfig,
+    initial_settings: RadioSettings,
 ) -> Result<(), String> {
     let address: SocketAddr = RTL_TCP_ADDRESS
         .parse()
@@ -255,8 +372,7 @@ fn receive_radio_samples(
 
     send_command(&mut stream, 0x02, RADIO_SAMPLE_RATE)
         .map_err(|error| format!("could not set the sample rate: {error}"))?;
-    send_command(&mut stream, 0x03, 0)
-        .map_err(|error| format!("could not enable automatic gain: {error}"))?;
+    set_tuner_gain(&mut stream, initial_settings.gain_tenths_db)?;
     send_command(&mut stream, 0x01, initial_config.frequency_hz as u32)
         .map_err(|error| format!("could not set the frequency: {error}"))?;
 
@@ -278,8 +394,15 @@ fn receive_radio_samples(
     );
 
     let mut config = initial_config;
+    let mut settings = initial_settings;
     let mut demodulator = Demodulator::new(config.modulation);
-    let mut decimator = Decimator::new(config.modulation.cutoff_hz());
+    let mut bandwidth_hz = settings
+        .bandwidth_hz
+        .unwrap_or(config.modulation.cutoff_hz() as u32);
+    let mut decimator = Decimator::new(bandwidth_hz as f32);
+    let mut deemphasis = Deemphasis::new(config.modulation, settings.deemphasis_us);
+    let mut squelch_open = settings.squelch_db.is_none();
+    let mut squelch_hold = 0_u8;
     let mut spectrum = SpectrumAnalyser::new();
     let mut raw = vec![0_u8; RADIO_CHUNK_BYTES];
     let mut demodulated = Vec::with_capacity(65_536);
@@ -294,34 +417,85 @@ fn receive_radio_samples(
             .read_exact(&mut raw)
             .map_err(|error| format!("could not read IQ samples: {error}"))?;
 
-        let mut latest_config = None;
-        while let Ok(next_config) = command_rx.try_recv() {
-            latest_config = Some(next_config);
+        let mut latest_update = None;
+        while let Ok(next_update) = command_rx.try_recv() {
+            latest_update = Some(next_update);
         }
-        if let Some(next_config) = latest_config {
+        if let Some(next_update) = latest_update {
+            let next_config = next_update.config;
+            let next_settings = next_update.settings;
             if next_config.frequency_hz != config.frequency_hz {
                 send_command(&mut stream, 0x01, next_config.frequency_hz as u32)
                     .map_err(|error| format!("could not set the frequency: {error}"))?;
             }
+            if next_settings.gain_tenths_db != settings.gain_tenths_db {
+                set_tuner_gain(&mut stream, next_settings.gain_tenths_db)?;
+            }
             if next_config.modulation != config.modulation {
                 demodulator = Demodulator::new(next_config.modulation);
-                decimator = Decimator::new(next_config.modulation.cutoff_hz());
+            }
+            let next_bandwidth_hz = next_settings
+                .bandwidth_hz
+                .unwrap_or(next_config.modulation.cutoff_hz() as u32);
+            if next_bandwidth_hz != bandwidth_hz {
+                decimator = Decimator::new(next_bandwidth_hz as f32);
+                bandwidth_hz = next_bandwidth_hz;
+            }
+            if next_config.modulation != config.modulation
+                || next_settings.deemphasis_us != settings.deemphasis_us
+            {
+                deemphasis = Deemphasis::new(next_config.modulation, next_settings.deemphasis_us);
+            }
+            if next_settings.squelch_db != settings.squelch_db {
+                squelch_hold = 0;
+                squelch_open = next_settings.squelch_db.is_none();
             }
             config = next_config;
+            settings = next_settings;
         }
 
         let iq = normalise_iq(&raw);
         let frame = spectrum.analyse(&iq, config.frequency_hz);
+        let snr_db = channel_snr_db(&frame, config.modulation);
         let _ = state.spectrum_tx.send(Arc::new(frame));
 
         demodulated.clear();
         demodulator.demodulate(&iq, &mut demodulated);
         audio.clear();
         decimator.process(&demodulated, &mut audio);
-        let pcm = pcm16_le(&audio);
+        if let Some(filter) = deemphasis.as_mut() {
+            filter.process(&mut audio);
+        }
+        let mut pcm = pcm16_le(&audio);
+        if let Some(threshold_db) = settings.squelch_db {
+            if snr_db >= f32::from(threshold_db) {
+                squelch_open = true;
+                squelch_hold = 6;
+            } else if squelch_hold > 0 {
+                squelch_hold -= 1;
+            } else {
+                squelch_open = false;
+            }
+            if !squelch_open {
+                pcm.fill(0);
+            }
+        }
         let _ = state.audio_tx.send(Arc::new(pcm));
     }
 
+    Ok(())
+}
+
+fn set_tuner_gain(stream: &mut TcpStream, gain_tenths_db: Option<u16>) -> Result<(), String> {
+    if let Some(gain) = gain_tenths_db {
+        send_command(stream, 0x03, 1)
+            .map_err(|error| format!("could not enable manual gain: {error}"))?;
+        send_command(stream, 0x04, u32::from(gain))
+            .map_err(|error| format!("could not set tuner gain: {error}"))?;
+    } else {
+        send_command(stream, 0x03, 0)
+            .map_err(|error| format!("could not enable automatic gain: {error}"))?;
+    }
     Ok(())
 }
 
@@ -355,6 +529,57 @@ fn normalise_iq(raw: &[u8]) -> Vec<Complex32> {
             )
         })
         .collect()
+}
+
+struct Deemphasis {
+    alpha: f32,
+    state: f32,
+}
+
+impl Deemphasis {
+    fn new(modulation: Modulation, microseconds: Option<u16>) -> Option<Self> {
+        if modulation != Modulation::Wfm {
+            return None;
+        }
+        let time_constant = f32::from(microseconds?);
+        let time_constant_seconds = time_constant * 1e-6;
+        let sample_period = 1.0 / AUDIO_SAMPLE_RATE as f32;
+        Some(Self {
+            alpha: sample_period / (time_constant_seconds + sample_period),
+            state: 0.0,
+        })
+    }
+
+    fn process(&mut self, samples: &mut [f32]) {
+        for sample in samples {
+            self.state += self.alpha * (*sample - self.state);
+            *sample = self.state;
+        }
+    }
+}
+
+fn channel_snr_db(frame: &SpectrumFrame, modulation: Modulation) -> f32 {
+    if frame.bins.is_empty() || frame.bin_width_hz <= 0.0 {
+        return 0.0;
+    }
+    let centre = frame.bins.len() / 2;
+    let half_bins =
+        (((modulation.rf_bandwidth_hz() / 2.0) / frame.bin_width_hz).ceil() as usize).max(1);
+    let start = centre.saturating_sub(half_bins);
+    let end = (centre + half_bins + 1).min(frame.bins.len());
+    if start >= end {
+        return 0.0;
+    }
+    let powers = frame
+        .bins
+        .iter()
+        .map(|decibels| 10.0_f32.powf(decibels / 10.0))
+        .collect::<Vec<_>>();
+    let signal_mean = powers[start..end].iter().sum::<f32>() / powers[start..end].len() as f32;
+    let mut sorted = powers;
+    sorted.sort_by(f32::total_cmp);
+    let noise_floor = sorted[sorted.len() / 2].max(1e-12);
+    10.0 * (signal_mean / noise_floor).max(1e-12).log10()
 }
 
 struct Demodulator {
@@ -611,6 +836,68 @@ mod tests {
             })
             .is_err()
         );
+    }
+
+    #[test]
+    fn validates_reception_settings_for_the_active_mode() {
+        let settings = RadioSettings {
+            gain_tenths_db: Some(496),
+            squelch_db: Some(12),
+            bandwidth_hz: Some(3_000),
+            deemphasis_us: Some(75),
+        };
+        assert!(validate_radio_settings(&settings, Modulation::Am).is_ok());
+        assert!(validate_radio_settings(&settings, Modulation::Wfm).is_ok());
+
+        let invalid_gain = RadioSettings {
+            gain_tenths_db: Some(10),
+            ..RadioSettings::default()
+        };
+        assert!(validate_radio_settings(&invalid_gain, Modulation::Wfm).is_err());
+
+        let too_wide = RadioSettings {
+            bandwidth_hz: Some(6_000),
+            ..RadioSettings::default()
+        };
+        assert!(validate_radio_settings(&too_wide, Modulation::Am).is_err());
+
+        let invalid_deemphasis = RadioSettings {
+            deemphasis_us: Some(60),
+            ..RadioSettings::default()
+        };
+        assert!(validate_radio_settings(&invalid_deemphasis, Modulation::Wfm).is_err());
+    }
+
+    #[test]
+    fn channel_snr_moves_above_the_noise_floor_for_a_centre_signal() {
+        let mut flat = vec![-100.0_f32; SPECTRUM_BIN_COUNT];
+        let frame = SpectrumFrame {
+            center_hz: 100_000_000,
+            sample_rate_hz: RADIO_SAMPLE_RATE,
+            bin_width_hz: RADIO_SAMPLE_RATE as f32 / SPECTRUM_BIN_COUNT as f32,
+            bins: flat.clone(),
+        };
+        assert!(channel_snr_db(&frame, Modulation::Nfm).abs() < 0.01);
+
+        let centre = flat.len() / 2;
+        for bin in &mut flat[centre - 4..=centre + 4] {
+            *bin = -60.0;
+        }
+        let signal_frame = SpectrumFrame {
+            bins: flat,
+            ..frame
+        };
+        assert!(channel_snr_db(&signal_frame, Modulation::Nfm) > 30.0);
+    }
+
+    #[test]
+    fn deemphasis_only_applies_to_wfm() {
+        assert!(Deemphasis::new(Modulation::Am, Some(50)).is_none());
+        let mut filter = Deemphasis::new(Modulation::Wfm, Some(50)).unwrap();
+        let mut samples = vec![1.0_f32; 2_000];
+        filter.process(&mut samples);
+        assert!(samples[0] < 1.0);
+        assert!(samples[1_999] > 0.9);
     }
 
     #[test]

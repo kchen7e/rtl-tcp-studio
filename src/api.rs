@@ -15,7 +15,7 @@ use tokio::sync::broadcast;
 use crate::{
     catalogue::{CatalogueQuery, CatalogueRefreshReport, CatalogueResponse, CatalogueState},
     model::PlanesResponse,
-    radio::{Modulation, RadioConfig, RadioState, validate_radio_config},
+    radio::{Modulation, RadioConfig, RadioSettings, RadioState, validate_radio_config},
     receiver::{ReceiverController, ReceiverStatus},
 };
 
@@ -32,6 +32,7 @@ pub fn router(receiver: ReceiverController, catalogue: CatalogueState) -> Router
         .route("/api/receiver/status", get(get_status))
         .route("/api/radio/tune", post(tune_radio))
         .route("/api/radio/modulation", post(set_radio_modulation))
+        .route("/api/radio/settings", post(set_radio_settings))
         .route("/api/radar/activate", post(activate_radar))
         .route("/api/radio/audio", get(radio_audio_socket))
         .route("/api/radio/spectrum", get(radio_spectrum_socket))
@@ -100,6 +101,16 @@ async fn set_radio_modulation(
 ) -> Result<Json<ReceiverStatus>, ApiError> {
     receiver
         .set_modulation(request.modulation)
+        .map(Json)
+        .map_err(|message| api_error(StatusCode::CONFLICT, message))
+}
+
+async fn set_radio_settings(
+    State(receiver): State<ReceiverController>,
+    Json(settings): Json<RadioSettings>,
+) -> Result<Json<ReceiverStatus>, ApiError> {
+    receiver
+        .set_settings(settings)
         .map(Json)
         .map_err(|message| api_error(StatusCode::CONFLICT, message))
 }
@@ -365,6 +376,64 @@ mod tests {
         assert_eq!(payload["mode"], "radio");
         assert_eq!(payload["radio"]["frequency_hz"], 124_700_000);
         assert_eq!(payload["radio"]["modulation"], "nfm");
+    }
+
+    #[tokio::test]
+    async fn reception_settings_apply_without_changing_frequency() {
+        let controller = test_controller();
+        let tune_response = test_router(controller.clone())
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/radio/tune")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "frequency_hz": 100_000_000,
+                            "modulation": "am",
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(tune_response.status(), 200);
+
+        let settings_response = test_router(controller)
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/radio/settings")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "gain_tenths_db": 496,
+                            "squelch_db": 12,
+                            "bandwidth_hz": 3000,
+                            "deemphasis_us": 75,
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(settings_response.status(), 200);
+        let body = settings_response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes();
+        let payload: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["radio"]["frequency_hz"], 100_000_000);
+        assert_eq!(payload["radio"]["modulation"], "am");
+        assert_eq!(payload["settings"]["gain_tenths_db"], 496);
+        assert_eq!(payload["settings"]["squelch_db"], 12);
+        assert_eq!(payload["settings"]["bandwidth_hz"], 3000);
+        assert_eq!(payload["settings"]["deemphasis_us"], 75);
     }
 
     #[tokio::test]

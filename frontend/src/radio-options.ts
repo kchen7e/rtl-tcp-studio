@@ -47,6 +47,48 @@ export const MODULATION_OPTIONS: ModulationOption[] = [
   },
 ]
 
+export const TUNER_GAIN_OPTIONS_TENTHS_DB = [
+  0, 9, 14, 27, 37, 77, 87, 125, 144, 157, 166, 197, 207, 229, 254, 280, 297,
+  328, 338, 364, 372, 386, 402, 421, 434, 439, 445, 480, 496,
+]
+
+export const SQUELCH_OPTIONS_DB = [6, 12, 18, 24, 30]
+
+const BANDWIDTH_OPTIONS_HZ: Record<Modulation, number[]> = {
+  wfm: [12_000, 10_000, 8_000],
+  nfm: [5_000, 3_500, 2_500],
+  am: [4_000, 3_000, 2_500],
+  usb: [2_400, 1_800, 1_200],
+  lsb: [2_400, 1_800, 1_200],
+  cw: [500, 350, 250],
+  pm: [5_000, 3_500, 2_500],
+}
+
+const DEFAULT_BANDWIDTH_HZ: Record<Modulation, number> = {
+  wfm: 15_000,
+  nfm: 7_000,
+  am: 5_000,
+  usb: 3_000,
+  lsb: 3_000,
+  cw: 650,
+  pm: 7_000,
+}
+
+export function bandwidthOptionsHz(modulation: Modulation): number[] {
+  return BANDWIDTH_OPTIONS_HZ[modulation]
+}
+
+export function defaultBandwidthHz(modulation: Modulation): number {
+  return DEFAULT_BANDWIDTH_HZ[modulation]
+}
+
+export function formatBandwidth(bandwidthHz: number): string {
+  if (bandwidthHz >= 1_000) {
+    return `${Number((bandwidthHz / 1_000).toFixed(1))} kHz`
+  }
+  return `${bandwidthHz} Hz`
+}
+
 export function formatFrequency(frequencyHz: number): string {
   if (frequencyHz >= 1_000_000) {
     return `${(frequencyHz / 1_000_000).toFixed(3)} MHz`

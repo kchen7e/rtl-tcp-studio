@@ -4,6 +4,7 @@ import type {
   Modulation,
   PlanesResponse,
   RadioConfig,
+  RadioSettings,
   ReceiverStatus,
 } from './types'
 
@@ -50,6 +51,16 @@ export function setRadioModulation(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ modulation }),
+  })
+}
+
+export function setRadioSettings(
+  settings: RadioSettings,
+): Promise<ReceiverStatus> {
+  return apiRequest<ReceiverStatus>('/api/radio/settings', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(settings),
   })
 }
 

@@ -17,6 +17,7 @@ import {
   activateRadar,
   fetchReceiverStatus,
   setRadioModulation,
+  setRadioSettings as updateRadioSettings,
   tuneRadio,
 } from './api'
 import { FlightModule } from './modules/FlightModule'
@@ -26,11 +27,23 @@ import {
   formatFrequency,
   getModulationOption,
 } from './radio-options'
-import type { Modulation, RadioConfig, ReceiverStatus } from './types'
+import type {
+  Modulation,
+  RadioConfig,
+  RadioSettings,
+  ReceiverStatus,
+} from './types'
 
 const DEFAULT_RADIO_CONFIG: RadioConfig = {
   frequency_hz: 90_900_000,
   modulation: 'wfm',
+}
+
+const DEFAULT_RADIO_SETTINGS: RadioSettings = {
+  gain_tenths_db: null,
+  squelch_db: null,
+  bandwidth_hz: null,
+  deemphasis_us: 50,
 }
 
 type ModuleId = 'flight' | 'radio' | 'spectrum'
@@ -43,6 +56,9 @@ function App() {
   const [activeModule, setActiveModule] = useState<ModuleId>('flight')
   const [receiverStatus, setReceiverStatus] = useState<ReceiverStatus | null>(null)
   const [radioConfig, setRadioConfig] = useState<RadioConfig>(DEFAULT_RADIO_CONFIG)
+  const [radioSettings, setRadioSettings] = useState<RadioSettings>(
+    DEFAULT_RADIO_SETTINGS,
+  )
   const [switching, setSwitching] = useState(false)
   const [switchError, setSwitchError] = useState<string | null>(null)
 
@@ -54,6 +70,7 @@ function App() {
         if (cancelled) return
         setReceiverStatus(status)
         setRadioConfig(status.radio)
+        setRadioSettings(status.settings)
         if (status.mode === 'radio') setActiveModule('radio')
       })
       .catch((error: unknown) => {
@@ -69,12 +86,21 @@ function App() {
     const status = await tuneRadio(nextConfig)
     setReceiverStatus(status)
     setRadioConfig(status.radio)
+    setRadioSettings(status.settings)
   }
 
   const handleModulationChange = async (modulation: Modulation) => {
     const status = await setRadioModulation(modulation)
     setReceiverStatus(status)
     setRadioConfig(status.radio)
+    setRadioSettings(status.settings)
+  }
+
+  const handleSettingsChange = async (settings: RadioSettings) => {
+    const status = await updateRadioSettings(settings)
+    setReceiverStatus(status)
+    setRadioConfig(status.radio)
+    setRadioSettings(status.settings)
   }
 
   const handleModuleChange = async (value: string) => {
@@ -100,6 +126,7 @@ function App() {
           : await tuneRadio(radioConfig)
       setReceiverStatus(status)
       setRadioConfig(status.radio)
+      setRadioSettings(status.settings)
       setActiveModule(nextModule)
     } catch (error) {
       setSwitchError(errorText(error))
@@ -183,9 +210,11 @@ function App() {
       >
         <RadioModule
           config={radioConfig}
+          settings={radioSettings}
           sdrEnabled={sdrEnabled}
           onTune={handleTune}
           onModulationChange={handleModulationChange}
+          onSettingsChange={handleSettingsChange}
         />
       </TabsContent>
 
@@ -195,9 +224,11 @@ function App() {
       >
         <SpectrumModule
           config={radioConfig}
+          settings={radioSettings}
           sdrEnabled={sdrEnabled}
           onTune={handleTune}
           onModulationChange={handleModulationChange}
+          onSettingsChange={handleSettingsChange}
         />
       </TabsContent>
 

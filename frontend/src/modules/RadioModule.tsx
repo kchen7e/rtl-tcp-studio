@@ -17,23 +17,27 @@ import {
 import { Label } from '@/components/ui/label'
 import { Slider } from '@/components/ui/slider'
 import { formatFrequency, getModulationOption } from '../radio-options'
-import type { Modulation, RadioConfig } from '../types'
+import type { Modulation, RadioConfig, RadioSettings } from '../types'
 import { DirectoryModule } from './DirectoryModule'
 import { TunerControls } from './TunerControls'
 import { useRadioAudio } from './useRadioAudio'
 
 interface RadioModuleProps {
   config: RadioConfig
+  settings: RadioSettings
   sdrEnabled: boolean
   onTune: (config: RadioConfig) => Promise<void>
   onModulationChange: (modulation: Modulation) => Promise<void>
+  onSettingsChange: (settings: RadioSettings) => Promise<void>
 }
 
 export function RadioModule({
   config,
+  settings,
   sdrEnabled,
   onTune,
   onModulationChange,
+  onSettingsChange,
 }: RadioModuleProps) {
   const audio = useRadioAudio()
   const modulation = getModulationOption(config.modulation)
@@ -88,9 +92,11 @@ export function RadioModule({
             <TunerControls
               key={config.frequency_hz}
               config={config}
+              settings={settings}
               disabled={!sdrEnabled}
               onTune={onTune}
               onModulationChange={onModulationChange}
+              onSettingsChange={onSettingsChange}
             />
           </CardContent>
         </Card>
