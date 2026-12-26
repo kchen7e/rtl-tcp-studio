@@ -44,6 +44,7 @@ const DEFAULT_RADIO_SETTINGS: RadioSettings = {
   squelch_db: null,
   bandwidth_hz: null,
   deemphasis_us: 50,
+  noise_suppression: false,
 }
 
 type ModuleId = 'flight' | 'radio' | 'spectrum'

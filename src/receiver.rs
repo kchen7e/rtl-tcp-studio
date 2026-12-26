@@ -104,6 +104,9 @@ impl ReceiverController {
         if config.modulation != previous_modulation {
             settings.bandwidth_hz = None;
         }
+        if config.modulation == Modulation::Wfm {
+            settings.noise_suppression = false;
+        }
         validate_radio_settings(&settings, config.modulation)?;
         self.radio.set_settings(settings);
 
@@ -142,6 +145,9 @@ impl ReceiverController {
         config.modulation = modulation;
         let mut settings = self.radio.settings();
         settings.bandwidth_hz = None;
+        if modulation == Modulation::Wfm {
+            settings.noise_suppression = false;
+        }
         validate_radio_config(&config)?;
         validate_radio_settings(&settings, modulation)?;
         self.radio.set_config(config);

@@ -400,7 +400,7 @@ mod tests {
             .unwrap();
         assert_eq!(tune_response.status(), 200);
 
-        let settings_response = test_router(controller)
+        let settings_response = test_router(controller.clone())
             .oneshot(
                 Request::builder()
                     .method("POST")
@@ -412,6 +412,7 @@ mod tests {
                             "squelch_db": 12,
                             "bandwidth_hz": 3000,
                             "deemphasis_us": 75,
+                            "noise_suppression": true,
                         })
                         .to_string(),
                     ))
@@ -434,6 +435,28 @@ mod tests {
         assert_eq!(payload["settings"]["squelch_db"], 12);
         assert_eq!(payload["settings"]["bandwidth_hz"], 3000);
         assert_eq!(payload["settings"]["deemphasis_us"], 75);
+        assert_eq!(payload["settings"]["noise_suppression"], true);
+
+        let modulation_response = test_router(controller)
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/radio/modulation")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(json!({ "modulation": "wfm" }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = modulation_response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes();
+        let payload: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["radio"]["modulation"], "wfm");
+        assert_eq!(payload["settings"]["noise_suppression"], false);
     }
 
     #[tokio::test]

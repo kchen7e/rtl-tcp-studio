@@ -92,6 +92,11 @@ The reception settings also apply immediately without retuning:
   choices follow the active modulation.
 - **FM de-emphasis** — off, 50 µs (Australia/Europe) or 75 µs (Americas) for
   WFM broadcast. It is hidden outside WFM.
+- **AI voice noise suppression** — an optional [RNNoise](https://github.com/xiph/rnnoise)
+  stage (via the `nnnoiseless` crate, BSD-3-Clause) for AM, NFM, SSB, CW and PM.
+  It is off by default, disabled for WFM/music, and automatically switched off
+  when moving back to WFM. It processes 480-sample frames and is intended for
+  speech, so it is experimental and may affect non-speech audio.
 
 The Spectrum module shows a live 1.2 MHz RF slice (1024 display bins) with a
 waterfall. Tune the centre frequency to inspect another part of the spectrum;
@@ -169,8 +174,8 @@ station is on air.
 - `POST /api/radio/modulation` accepts `modulation` and changes only the software
   demodulation mode while Radio mode is active.
 - `POST /api/radio/settings` accepts `gain_tenths_db`, `squelch_db`,
-  `bandwidth_hz` and `deemphasis_us` and applies reception settings without
-  retuning the frequency.
+  `bandwidth_hz`, `deemphasis_us` and `noise_suppression` and applies reception
+  settings without retuning the frequency.
 - `POST /api/radar/activate` stops the radio worker and returns to Flight mode.
 - `GET /api/radio/audio` is a WebSocket of little-endian signed 16-bit mono PCM
   at 48 kHz.

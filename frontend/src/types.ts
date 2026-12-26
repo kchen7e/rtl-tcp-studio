@@ -33,6 +33,7 @@ export interface RadioSettings {
   squelch_db: number | null
   bandwidth_hz: number | null
   deemphasis_us: number | null
+  noise_suppression: boolean
 }
 
 export type ReceiverMode = 'radar' | 'radio'

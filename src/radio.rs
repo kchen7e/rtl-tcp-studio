@@ -12,6 +12,7 @@ use std::{
     time::Duration,
 };
 
+use nnnoiseless::DenoiseState;
 use rustfft::{Fft, FftPlanner, num_complex::Complex32};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
@@ -104,6 +105,8 @@ pub struct RadioSettings {
     pub bandwidth_hz: Option<u32>,
     #[serde(default)]
     pub deemphasis_us: Option<u16>,
+    #[serde(default)]
+    pub noise_suppression: bool,
 }
 
 impl Default for RadioSettings {
@@ -113,6 +116,7 @@ impl Default for RadioSettings {
             squelch_db: None,
             bandwidth_hz: None,
             deemphasis_us: Some(50),
+            noise_suppression: false,
         }
     }
 }
@@ -144,6 +148,9 @@ pub fn validate_radio_settings(
         && !matches!(deemphasis, 50 | 75)
     {
         return Err("de-emphasis must be 50 or 75 microseconds".to_owned());
+    }
+    if settings.noise_suppression && modulation == Modulation::Wfm {
+        return Err("voice noise suppression is not available for WFM".to_owned());
     }
     Ok(())
 }
@@ -401,6 +408,9 @@ fn receive_radio_samples(
         .unwrap_or(config.modulation.cutoff_hz() as u32);
     let mut decimator = Decimator::new(bandwidth_hz as f32);
     let mut deemphasis = Deemphasis::new(config.modulation, settings.deemphasis_us);
+    let mut voice_denoiser = (initial_settings.noise_suppression
+        && initial_config.modulation != Modulation::Wfm)
+        .then(VoiceDenoiser::new);
     let mut squelch_open = settings.squelch_db.is_none();
     let mut squelch_hold = 0_u8;
     let mut spectrum = SpectrumAnalyser::new();
@@ -446,6 +456,11 @@ fn receive_radio_samples(
             {
                 deemphasis = Deemphasis::new(next_config.modulation, next_settings.deemphasis_us);
             }
+            let denoise_next =
+                next_settings.noise_suppression && next_config.modulation != Modulation::Wfm;
+            if denoise_next != voice_denoiser.is_some() {
+                voice_denoiser = denoise_next.then(VoiceDenoiser::new);
+            }
             if next_settings.squelch_db != settings.squelch_db {
                 squelch_hold = 0;
                 squelch_open = next_settings.squelch_db.is_none();
@@ -466,6 +481,9 @@ fn receive_radio_samples(
         if let Some(filter) = deemphasis.as_mut() {
             filter.process(&mut audio);
         }
+        if let Some(denoiser) = voice_denoiser.as_mut() {
+            audio = denoiser.process(&audio);
+        }
         let mut pcm = pcm16_le(&audio);
         if let Some(threshold_db) = settings.squelch_db {
             if snr_db >= f32::from(threshold_db) {
@@ -480,7 +498,9 @@ fn receive_radio_samples(
                 pcm.fill(0);
             }
         }
-        let _ = state.audio_tx.send(Arc::new(pcm));
+        if !pcm.is_empty() {
+            let _ = state.audio_tx.send(Arc::new(pcm));
+        }
     }
 
     Ok(())
@@ -555,6 +575,52 @@ impl Deemphasis {
             self.state += self.alpha * (*sample - self.state);
             *sample = self.state;
         }
+    }
+}
+
+struct VoiceDenoiser {
+    state: Box<DenoiseState<'static>>,
+    pending: Vec<f32>,
+    drop_first_frame: bool,
+}
+
+impl VoiceDenoiser {
+    fn new() -> Self {
+        Self {
+            state: DenoiseState::new(),
+            pending: Vec::new(),
+            drop_first_frame: true,
+        }
+    }
+
+    fn process(&mut self, samples: &[f32]) -> Vec<f32> {
+        const FRAME_SIZE: usize = DenoiseState::FRAME_SIZE;
+        self.pending.extend(
+            samples
+                .iter()
+                .map(|sample| sample.clamp(-1.0, 1.0) * 32768.0),
+        );
+        let data = std::mem::take(&mut self.pending);
+        let complete = data.len() / FRAME_SIZE * FRAME_SIZE;
+        let mut processed = Vec::with_capacity(complete);
+        let mut input_frame = [0.0_f32; FRAME_SIZE];
+        let mut output_frame = [0.0_f32; FRAME_SIZE];
+
+        for chunk in data[..complete].as_chunks::<FRAME_SIZE>().0 {
+            input_frame.copy_from_slice(chunk);
+            self.state.process_frame(&mut output_frame, &input_frame);
+            if self.drop_first_frame {
+                self.drop_first_frame = false;
+                continue;
+            }
+            processed.extend(
+                output_frame
+                    .iter()
+                    .map(|sample| (sample / 32768.0).clamp(-1.0, 1.0)),
+            );
+        }
+        self.pending.extend_from_slice(&data[complete..]);
+        processed
     }
 }
 
@@ -845,6 +911,7 @@ mod tests {
             squelch_db: Some(12),
             bandwidth_hz: Some(3_000),
             deemphasis_us: Some(75),
+            noise_suppression: false,
         };
         assert!(validate_radio_settings(&settings, Modulation::Am).is_ok());
         assert!(validate_radio_settings(&settings, Modulation::Wfm).is_ok());
@@ -866,6 +933,13 @@ mod tests {
             ..RadioSettings::default()
         };
         assert!(validate_radio_settings(&invalid_deemphasis, Modulation::Wfm).is_err());
+
+        let voice_denoise = RadioSettings {
+            noise_suppression: true,
+            ..RadioSettings::default()
+        };
+        assert!(validate_radio_settings(&voice_denoise, Modulation::Am).is_ok());
+        assert!(validate_radio_settings(&voice_denoise, Modulation::Wfm).is_err());
     }
 
     #[test]
@@ -898,6 +972,14 @@ mod tests {
         filter.process(&mut samples);
         assert!(samples[0] < 1.0);
         assert!(samples[1_999] > 0.9);
+    }
+
+    #[test]
+    fn voice_denoiser_skips_its_fade_in_frame() {
+        let mut denoiser = VoiceDenoiser::new();
+        let output = denoiser.process(&vec![0.01_f32; DenoiseState::FRAME_SIZE * 3]);
+        assert_eq!(output.len(), DenoiseState::FRAME_SIZE * 2);
+        assert!(output.iter().all(|sample| sample.is_finite()));
     }
 
     #[test]

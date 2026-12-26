@@ -95,7 +95,8 @@ export function TunerControls({
       nextSettings.gain_tenths_db === settings.gain_tenths_db &&
       nextSettings.squelch_db === settings.squelch_db &&
       nextSettings.bandwidth_hz === settings.bandwidth_hz &&
-      nextSettings.deemphasis_us === settings.deemphasis_us
+      nextSettings.deemphasis_us === settings.deemphasis_us &&
+      nextSettings.noise_suppression === settings.noise_suppression
     ) {
       return
     }
@@ -341,6 +342,31 @@ export function TunerControls({
               </Select>
             </div>
           )}
+        </div>
+        <div className="flex items-center justify-between gap-3 rounded-md border border-border/70 px-3 py-2">
+          <div className="min-w-0">
+            <Label htmlFor="noise-suppression">AI voice noise suppression</Label>
+            <p className="text-[10px] leading-snug text-muted-foreground">
+              RNNoise for voice modes; disabled for WFM/music.
+            </p>
+          </div>
+          <Button
+            id="noise-suppression"
+            type="button"
+            role="switch"
+            aria-checked={settings.noise_suppression}
+            aria-label="AI voice noise suppression"
+            variant={settings.noise_suppression ? 'default' : 'outline'}
+            size="sm"
+            disabled={controlsDisabled || config.modulation === 'wfm'}
+            onClick={() =>
+              updateSettings({
+                noise_suppression: !settings.noise_suppression,
+              })
+            }
+          >
+            {settings.noise_suppression ? 'On' : 'Off'}
+          </Button>
         </div>
         <p className="text-[10px] leading-snug text-muted-foreground">
           {settingsPending
