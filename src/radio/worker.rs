@@ -106,23 +106,18 @@ fn run_radio_worker(
     initial_settings: RadioSettings,
     rtl_supervisor: rtl_tcp::RtlTcpSupervisor,
 ) -> Result<(), String> {
-    (|| {
-        if stop.load(Ordering::Relaxed) {
-            return Ok(());
-        }
-        rtl_supervisor.ensure_started()?;
-        if stop.load(Ordering::Relaxed) {
-            return Ok(());
-        }
-        receive_radio_samples(
-            state,
-            &stop,
-            &connection,
-            command_rx,
-            initial_config,
-            initial_settings,
-        )
-    })()
+    if stop.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+    receive_radio_samples(
+        state,
+        &stop,
+        &connection,
+        command_rx,
+        initial_config,
+        initial_settings,
+        &rtl_supervisor,
+    )
 }
 
 fn receive_radio_samples(
@@ -132,8 +127,12 @@ fn receive_radio_samples(
     command_rx: Receiver<RadioUpdate>,
     initial_config: RadioConfig,
     initial_settings: RadioSettings,
+    rtl_supervisor: &rtl_tcp::RtlTcpSupervisor,
 ) -> Result<(), String> {
-    let mut stream = rtl_tcp::connect()?;
+    let mut stream = rtl_supervisor.connect()?;
+    if stop.load(Ordering::Relaxed) {
+        return Ok(());
+    }
     rtl_tcp::set_sample_rate(&mut stream, RADIO_SAMPLE_RATE)?;
     rtl_tcp::set_tuner_gain(&mut stream, initial_settings.gain_tenths_db)?;
     rtl_tcp::set_frequency(&mut stream, initial_config.frequency_hz as u32)?;

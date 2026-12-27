@@ -85,24 +85,22 @@ fn run_maritime_worker(
     connection: &Mutex<Option<TcpStream>>,
     rtl_supervisor: &rtl_tcp::RtlTcpSupervisor,
 ) -> Result<(), String> {
-    (|| {
-        if stop.load(Ordering::Relaxed) {
-            return Ok(());
-        }
-        rtl_supervisor.ensure_started()?;
-        if stop.load(Ordering::Relaxed) {
-            return Ok(());
-        }
-        receive_samples(tracker, stop, connection)
-    })()
+    if stop.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+    receive_samples(tracker, stop, connection, rtl_supervisor)
 }
 
 fn receive_samples(
     tracker: &VesselTracker,
     stop: &AtomicBool,
     connection: &Mutex<Option<TcpStream>>,
+    rtl_supervisor: &rtl_tcp::RtlTcpSupervisor,
 ) -> Result<(), String> {
-    let mut stream = rtl_tcp::connect()?;
+    let mut stream = rtl_supervisor.connect()?;
+    if stop.load(Ordering::Relaxed) {
+        return Ok(());
+    }
     rtl_tcp::set_sample_rate(&mut stream, AIS_SAMPLE_RATE_HZ)?;
     rtl_tcp::set_tuner_gain(&mut stream, None)?;
     rtl_tcp::set_frequency(&mut stream, AIS_CENTRE_FREQUENCY_HZ as u32)?;

@@ -350,6 +350,7 @@ The in-memory aircraft and AIS contact lists reset when the backend restarts.
 | `RADAR_ADDR` | `127.0.0.1:8000` | Backend listening address |
 | `RADAR_WEB_DIR` | `frontend/dist` | Directory containing the built Vite files |
 | `RADAR_DISABLE_SDR` | unset | Any value disables SDR workers for UI/API development |
+| `RADAR_RTL_TCP_ADDR` | `127.0.0.1:1234` | Loopback address/port for the app-owned `rtl_tcp` bridge |
 | `RADAR_API_TARGET` | `http://127.0.0.1:8000` | Vite development proxy target |
 | `RADAR_CATALOGUE_DB` | `data/catalogue.sqlite3` | SQLite catalogue path |
 

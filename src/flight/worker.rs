@@ -89,16 +89,10 @@ fn run_sdr(
     tracking_type: &'static TrackingType,
     rtl_supervisor: &rtl_tcp::RtlTcpSupervisor,
 ) -> Result<(), String> {
-    (|| {
-        if stop.load(Ordering::Relaxed) {
-            return Ok(());
-        }
-        rtl_supervisor.ensure_started()?;
-        if stop.load(Ordering::Relaxed) {
-            return Ok(());
-        }
-        receive_samples(radar, stop, connection, tracking_type)
-    })()
+    if stop.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+    receive_samples(radar, stop, connection, tracking_type, rtl_supervisor)
 }
 
 fn receive_samples(
@@ -106,6 +100,7 @@ fn receive_samples(
     stop: &AtomicBool,
     connection: &Mutex<Option<TcpStream>>,
     tracking_type: &'static TrackingType,
+    rtl_supervisor: &rtl_tcp::RtlTcpSupervisor,
 ) -> Result<(), String> {
     let sample_rate_hz = tracking_type
         .sample_rate_hz
@@ -117,7 +112,10 @@ fn receive_samples(
         .protocol()
         .ok_or_else(|| format!("{} is not available", tracking_type.name))?;
 
-    let mut stream = rtl_tcp::connect()?;
+    let mut stream = rtl_supervisor.connect()?;
+    if stop.load(Ordering::Relaxed) {
+        return Ok(());
+    }
     rtl_tcp::set_sample_rate(&mut stream, sample_rate_hz)?;
     rtl_tcp::set_tuner_gain(&mut stream, tracking_type.manual_gain_tenths_db)?;
     rtl_tcp::set_frequency(&mut stream, frequency_hz as u32)?;
