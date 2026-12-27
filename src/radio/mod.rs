@@ -1,17 +1,16 @@
 use std::{
     f32::consts::TAU,
-    io::{self, Read, Write},
-    net::{Shutdown, SocketAddr, TcpStream},
-    process::{Child, Command, Stdio},
+    io::Read,
+    net::{Shutdown, TcpStream},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, Sender},
     },
     thread::{self, JoinHandle},
-    time::Duration,
 };
 
+use crate::hardware::rtl_tcp;
 use nnnoiseless::DenoiseState;
 use rustfft::{Fft, FftPlanner, num_complex::Complex32};
 use serde::{Deserialize, Serialize};
@@ -22,7 +21,6 @@ pub const AUDIO_SAMPLE_RATE: u32 = 48_000;
 pub const MIN_FREQUENCY_HZ: u64 = 500_000;
 pub const MAX_FREQUENCY_HZ: u64 = 1_766_000_000;
 
-const RTL_TCP_ADDRESS: &str = "127.0.0.1:1234";
 const RADIO_CHUNK_BYTES: usize = 131_072;
 const DECIMATION: usize = (RADIO_SAMPLE_RATE / AUDIO_SAMPLE_RATE) as usize;
 const FFT_SIZE: usize = 4_096;
@@ -317,15 +315,8 @@ fn run_radio_worker(
     initial_config: RadioConfig,
     initial_settings: RadioSettings,
 ) -> Result<(), String> {
-    let _ = Command::new("killall")
-        .args(["-9", "rtl_tcp"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-
-    let mut process =
-        start_rtl_tcp().map_err(|error| format!("could not start rtl_tcp: {error}"))?;
-    thread::sleep(Duration::from_secs(1));
+    let process = rtl_tcp::RtlTcpProcess::start()
+        .map_err(|error| format!("could not start rtl_tcp: {error}"))?;
 
     let result = (|| {
         if stop.load(Ordering::Relaxed) {
@@ -341,21 +332,8 @@ fn run_radio_worker(
         )
     })();
 
-    stop_rtl_tcp(&mut process);
+    drop(process);
     result
-}
-
-fn start_rtl_tcp() -> io::Result<Child> {
-    Command::new("rtl_tcp")
-        .args(["-a", "127.0.0.1", "-p", "1234"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-}
-
-fn stop_rtl_tcp(process: &mut Child) {
-    let _ = process.kill();
-    let _ = process.wait();
 }
 
 fn receive_radio_samples(
@@ -366,22 +344,10 @@ fn receive_radio_samples(
     initial_config: RadioConfig,
     initial_settings: RadioSettings,
 ) -> Result<(), String> {
-    let address: SocketAddr = RTL_TCP_ADDRESS
-        .parse()
-        .map_err(|error| format!("invalid rtl_tcp address: {error}"))?;
-    let mut stream = TcpStream::connect_timeout(&address, Duration::from_secs(5))
-        .map_err(|error| format!("could not connect to rtl_tcp: {error}"))?;
-
-    let mut header = [0_u8; 12];
-    stream
-        .read_exact(&mut header)
-        .map_err(|error| format!("could not read the rtl_tcp header: {error}"))?;
-
-    send_command(&mut stream, 0x02, RADIO_SAMPLE_RATE)
-        .map_err(|error| format!("could not set the sample rate: {error}"))?;
-    set_tuner_gain(&mut stream, initial_settings.gain_tenths_db)?;
-    send_command(&mut stream, 0x01, initial_config.frequency_hz as u32)
-        .map_err(|error| format!("could not set the frequency: {error}"))?;
+    let mut stream = rtl_tcp::connect()?;
+    rtl_tcp::set_sample_rate(&mut stream, RADIO_SAMPLE_RATE)?;
+    rtl_tcp::set_tuner_gain(&mut stream, initial_settings.gain_tenths_db)?;
+    rtl_tcp::set_frequency(&mut stream, initial_config.frequency_hz as u32)?;
 
     if stop.load(Ordering::Relaxed) {
         return Ok(());
@@ -435,11 +401,10 @@ fn receive_radio_samples(
             let next_config = next_update.config;
             let next_settings = next_update.settings;
             if next_config.frequency_hz != config.frequency_hz {
-                send_command(&mut stream, 0x01, next_config.frequency_hz as u32)
-                    .map_err(|error| format!("could not set the frequency: {error}"))?;
+                rtl_tcp::set_frequency(&mut stream, next_config.frequency_hz as u32)?;
             }
             if next_settings.gain_tenths_db != settings.gain_tenths_db {
-                set_tuner_gain(&mut stream, next_settings.gain_tenths_db)?;
+                rtl_tcp::set_tuner_gain(&mut stream, next_settings.gain_tenths_db)?;
             }
             if next_config.modulation != config.modulation {
                 demodulator = Demodulator::new(next_config.modulation);
@@ -504,26 +469,6 @@ fn receive_radio_samples(
     }
 
     Ok(())
-}
-
-fn set_tuner_gain(stream: &mut TcpStream, gain_tenths_db: Option<u16>) -> Result<(), String> {
-    if let Some(gain) = gain_tenths_db {
-        send_command(stream, 0x03, 1)
-            .map_err(|error| format!("could not enable manual gain: {error}"))?;
-        send_command(stream, 0x04, u32::from(gain))
-            .map_err(|error| format!("could not set tuner gain: {error}"))?;
-    } else {
-        send_command(stream, 0x03, 0)
-            .map_err(|error| format!("could not enable automatic gain: {error}"))?;
-    }
-    Ok(())
-}
-
-fn send_command(stream: &mut TcpStream, command: u8, value: u32) -> io::Result<()> {
-    let mut packet = [0_u8; 5];
-    packet[0] = command;
-    packet[1..].copy_from_slice(&value.to_be_bytes());
-    stream.write_all(&packet)
 }
 
 fn normalise_iq(raw: &[u8]) -> Vec<Complex32> {

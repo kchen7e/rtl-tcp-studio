@@ -3,6 +3,7 @@
 mod api;
 mod catalogue;
 mod flight;
+mod hardware;
 mod radio;
 mod tuner;
 

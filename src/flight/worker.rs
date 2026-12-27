@@ -1,21 +1,19 @@
 use std::{
-    io::{self, Read, Write},
-    net::{Shutdown, SocketAddr, TcpStream},
-    process::{Child, Command, Stdio},
+    io::Read,
+    net::{Shutdown, TcpStream},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
-    time::Duration,
 };
 
 use crate::flight::{
     tracker::RadarState,
     tracking::{self, Signal, TrackingType},
 };
+use crate::hardware::rtl_tcp;
 
-const RTL_TCP_ADDRESS: &str = "127.0.0.1:1234";
 const READ_CHUNK_BYTES: usize = 262_144;
 const SAMPLE_COUNT: usize = READ_CHUNK_BYTES / 2;
 
@@ -81,15 +79,8 @@ fn run_sdr(
     connection: &Mutex<Option<TcpStream>>,
     tracking_type: &'static TrackingType,
 ) -> Result<(), String> {
-    let _ = Command::new("killall")
-        .args(["-9", "rtl_tcp"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-
-    let mut process =
-        start_rtl_tcp().map_err(|error| format!("could not start rtl_tcp: {error}"))?;
-    thread::sleep(Duration::from_secs(1));
+    let process = rtl_tcp::RtlTcpProcess::start()
+        .map_err(|error| format!("could not start rtl_tcp: {error}"))?;
 
     let result = (|| {
         if stop.load(Ordering::Relaxed) {
@@ -98,21 +89,8 @@ fn run_sdr(
         receive_samples(radar, stop, connection, tracking_type)
     })();
 
-    stop_rtl_tcp(&mut process);
+    drop(process);
     result
-}
-
-fn start_rtl_tcp() -> io::Result<Child> {
-    Command::new("rtl_tcp")
-        .args(["-a", "127.0.0.1", "-p", "1234"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-}
-
-fn stop_rtl_tcp(process: &mut Child) {
-    let _ = process.kill();
-    let _ = process.wait();
 }
 
 fn receive_samples(
@@ -131,30 +109,10 @@ fn receive_samples(
         .protocol()
         .ok_or_else(|| format!("{} is not available", tracking_type.name))?;
 
-    let address: SocketAddr = RTL_TCP_ADDRESS
-        .parse()
-        .map_err(|error| format!("invalid rtl_tcp address: {error}"))?;
-    let mut stream = TcpStream::connect_timeout(&address, Duration::from_secs(5))
-        .map_err(|error| format!("could not connect to rtl_tcp: {error}"))?;
-
-    let mut header = [0_u8; 12];
-    stream
-        .read_exact(&mut header)
-        .map_err(|error| format!("could not read the rtl_tcp header: {error}"))?;
-
-    send_command(&mut stream, 0x02, sample_rate_hz)
-        .map_err(|error| format!("could not set the sample rate: {error}"))?;
-    if let Some(gain_tenths_db) = tracking_type.manual_gain_tenths_db {
-        send_command(&mut stream, 0x03, 1)
-            .map_err(|error| format!("could not select manual gain: {error}"))?;
-        send_command(&mut stream, 0x04, u32::from(gain_tenths_db))
-            .map_err(|error| format!("could not set the gain: {error}"))?;
-    } else {
-        send_command(&mut stream, 0x03, 0)
-            .map_err(|error| format!("could not select automatic gain: {error}"))?;
-    }
-    send_command(&mut stream, 0x01, frequency_hz as u32)
-        .map_err(|error| format!("could not set the frequency: {error}"))?;
+    let mut stream = rtl_tcp::connect()?;
+    rtl_tcp::set_sample_rate(&mut stream, sample_rate_hz)?;
+    rtl_tcp::set_tuner_gain(&mut stream, tracking_type.manual_gain_tenths_db)?;
+    rtl_tcp::set_frequency(&mut stream, frequency_hz as u32)?;
 
     if stop.load(Ordering::Relaxed) {
         return Ok(());
@@ -199,13 +157,6 @@ fn receive_samples(
     }
 
     Ok(())
-}
-
-fn send_command(stream: &mut TcpStream, command: u8, value: u32) -> io::Result<()> {
-    let mut packet = [0_u8; 5];
-    packet[0] = command;
-    packet[1..].copy_from_slice(&value.to_be_bytes());
-    stream.write_all(&packet)
 }
 
 fn calculate_magnitudes(raw: &[u8], out: &mut Vec<f32>) {
