@@ -24,8 +24,14 @@ pub(super) async fn tune_radio(
     validate_radio_config(&config)
         .map_err(|message| api_error(StatusCode::BAD_REQUEST, message))?;
 
-    receiver
-        .activate_radio(config)
+    tokio::task::spawn_blocking(move || receiver.activate_radio(config))
+        .await
+        .map_err(|error| {
+            api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("receiver switch failed: {error}"),
+            )
+        })?
         .map(Json)
         .map_err(|message| api_error(StatusCode::SERVICE_UNAVAILABLE, message))
 }
@@ -39,8 +45,15 @@ pub(super) async fn set_radio_modulation(
     State(receiver): State<TunerController>,
     Json(request): Json<ModulationRequest>,
 ) -> Result<Json<TunerStatus>, ApiError> {
-    receiver
-        .set_modulation(request.modulation)
+    let modulation = request.modulation;
+    tokio::task::spawn_blocking(move || receiver.set_modulation(modulation))
+        .await
+        .map_err(|error| {
+            api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("receiver update failed: {error}"),
+            )
+        })?
         .map(Json)
         .map_err(|message| api_error(StatusCode::CONFLICT, message))
 }
@@ -49,8 +62,14 @@ pub(super) async fn set_radio_settings(
     State(receiver): State<TunerController>,
     Json(settings): Json<RadioSettings>,
 ) -> Result<Json<TunerStatus>, ApiError> {
-    receiver
-        .set_settings(settings)
+    tokio::task::spawn_blocking(move || receiver.set_settings(settings))
+        .await
+        .map_err(|error| {
+            api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("receiver update failed: {error}"),
+            )
+        })?
         .map(Json)
         .map_err(|message| api_error(StatusCode::CONFLICT, message))
 }

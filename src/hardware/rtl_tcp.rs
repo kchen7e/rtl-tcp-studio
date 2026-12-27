@@ -171,6 +171,13 @@ impl Read for SampleReader {
         }
 
         loop {
+            if self.stop.load(Ordering::Relaxed) {
+                return Err(io::Error::new(
+                    io::ErrorKind::ConnectionAborted,
+                    "sample reader stopped",
+                ));
+            }
+
             if self.offset < self.buffered.len() {
                 let count = out
                     .len()
@@ -182,13 +189,6 @@ impl Read for SampleReader {
                     self.offset = 0;
                 }
                 return Ok(count);
-            }
-
-            if self.stop.load(Ordering::Relaxed) {
-                return Err(io::Error::new(
-                    io::ErrorKind::Interrupted,
-                    "sample reader stopped",
-                ));
             }
 
             match self.receiver.recv_timeout(SAMPLE_READ_POLL_INTERVAL) {
@@ -553,5 +553,19 @@ mod tests {
         drop(sender);
         let mut extra = [0_u8; 1];
         assert_eq!(reader.read(&mut extra).unwrap(), 0);
+    }
+
+    #[test]
+    fn cancellation_breaks_read_exact_instead_of_spinning() {
+        let (_sender, receiver) = mpsc::sync_channel(1);
+        let stop = Arc::new(AtomicBool::new(true));
+        let mut reader = SampleStream { receiver }.into_reader(stop);
+
+        let mut buffer = [0_u8; 8];
+        let error = reader
+            .read_exact(&mut buffer)
+            .expect_err("a stopped reader must not retry forever");
+
+        assert_eq!(error.kind(), io::ErrorKind::ConnectionAborted);
     }
 }
