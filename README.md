@@ -1,10 +1,12 @@
 # Coomera SDR
 
 A local software-defined radio with a Rust/Axum backend and a Vite/React frontend
-using Tailwind CSS and shadcn/ui. It has three browser modules:
+using Tailwind CSS and shadcn/ui. It has four browser modules:
 
 - **Flight** — 1,090 MHz ADS-B (Automatic Dependent Surveillance–Broadcast)
   decoding, radar and aircraft table
+- **Maritime** — VHF AIS (Automatic Identification System) decoding and an
+  AIS contact table for vessels and aids to navigation
 - **Radio** — tuner, live browser audio and the searchable frequency directory
 - **Spectrum** — live FFT spectrum and waterfall with click-to-tune
 
@@ -41,8 +43,10 @@ serves those files directly, so no Node process is needed at runtime.
 
 The backend launches `rtl_tcp` on startup and stops it on shutdown. Flight mode
 requests 2.0 MSPS (megasamples per second) at 1,090 MHz with manual gain set to
-49.6 dB. Radio and Spectrum use 1.2 MSPS with automatic gain by default; tuner
-gain can be switched to a manual step in the reception settings.
+49.6 dB. Maritime mode requests 2.4 MSPS centred at 162.000 MHz with automatic
+gain to receive both AIS channels. Radio and Spectrum use 1.2 MSPS with
+automatic gain by default; tuner gain can be switched to a manual step in the
+reception settings.
 
 To try the UI or API without an SDR receiver:
 
@@ -71,11 +75,15 @@ including the audio and spectrum WebSockets.
 ## Receiver modes
 
 There is one tuner and therefore one receive mode at a time. Flight uses the
-RTL-SDR at 1,090 MHz; Radio and Spectrum retune the same dongle to the selected
-frequency. Switching to Radio or Spectrum pauses ADS-B reception. Returning to
-Flight restarts the 1,090 MHz worker. An aircraft is active for 8 seconds after
-its last message, is dimmed with a dotted trail until 60 seconds, and is then
-removed from the visible table and radar. Receiving it again resets its age.
+RTL-SDR at 1,090 MHz; Maritime uses it at 162.000 MHz for AIS; Radio and
+Spectrum retune the same dongle to the selected frequency. Switching profiles
+stops the previous worker and starts only the selected one, so the other
+receivers pause until selected again. If `RADAR_DISABLE_SDR` is set, mode
+switches update the API state but no worker starts.
+
+In Flight mode an aircraft is active for 8 seconds after its last message, is
+dimmed with a dotted trail until 60 seconds, and is then removed from the
+visible table and radar. Receiving it again resets its age.
 
 The ICAO (International Civil Aviation Organization) address is cached in a
 separate identity table for 5 minutes after expiry. If the aircraft returns
@@ -124,13 +132,53 @@ DF4/DF5/DF11/DF20/DF21. The traffic table has an Imperial/Metric units toggle;
 metric shows altitude in metres and groundspeed in km/h (distance remains in
 km).
 
+## Maritime AIS
+
+Maritime mode tunes the RTL-SDR to a 162.000 MHz centre frequency with a
+2.4 MSPS sample rate and automatic gain. AIS uses two 25 kHz VHF channels:
+channel A at 161.975 MHz and channel B at 162.025 MHz. The receiver runs a
+digital down-converter (DDC) for each channel, then a 9,600 bit/s GMSK
+(Gaussian minimum shift keying) demodulator, NRZI (non-return-to-zero inverted)
+decoding, HDLC (High-Level Data Link Control) deframing and CRC-16 (cyclic
+redundancy check) validation. Accepted frames are armoured as NMEA AIVDM
+sentences and parsed into AIS message fields.
+
+The decoder currently presents vessel and aid-to-navigation reports:
+
+- Class A position reports (message types 1–3)
+- Class A static and voyage-related data (type 5)
+- Class B standard and extended position reports (types 18 and 19)
+- Class B static data reports, both parts (type 24)
+- Aid-to-navigation reports (type 21)
+
+Other AIS message types are ignored for now. A contact is created from a single
+CRC-valid message, unlike Flight's two-message threshold, because the AIS
+physical layer and frame check already reject corrupt frames.
+
+Contacts are grouped by MMSI (Maritime Mobile Service Identity), shown as nine
+digits. The model retains the vessel name, call sign, IMO (International
+Maritime Organization) number, destination, ship type, navigation status,
+position, SOG (speed over ground in knots), COG (course over ground), true
+heading, length and beam, message count, and first/last seen times. AIS reports
+very slowly compared with ADS-B: a vessel can report only every few minutes at
+anchor, so contacts become stale after 5 minutes and are removed after
+30 minutes. AIS is a VHF line-of-sight service; range depends on antenna height,
+terrain and the transmitting station, and is generally better near the coast
+and on the water.
+
+Maritime updates use the `/api/maritime/vessels` snapshot and the
+`/api/maritime/vessels/stream` SSE stream. The Maritime header shows the active
+AIS profile; its info icon includes the centre frequency, sample rate, channel
+frequencies, modulation and gain.
+
 ## Tracking types and protocol registry
 
-The backend has a separate `tracking` module. A `TrackingType` owns the tuner
+The Flight profile uses a separate `tracking` module. A `TrackingType` owns the tuner
 frequency, sample rate, gain and a `FormatProtocol` object; the SDR worker
 receives that object instead of hard-coding ADS-B. The protocol's `decode`
 method is called through `decode_signal(protocol, signal)` before results are
-recorded and returned by the API.
+recorded and returned by the API. Maritime AIS has its own decoder and vessel
+tracker rather than a Flight tracking type.
 
 The registry currently contains:
 
@@ -251,6 +299,15 @@ station is on air.
   tracking/protocol registry with availability and unavailable reasons.
 - `GET /api/receiver/status` returns the active receiver mode, radio settings
   and active tracking type metadata.
+- `GET /api/maritime/vessels` returns visible AIS contacts. The response
+  contains `count`, `active_secs`, `expiry_secs` and a `vessels` array. Each
+  contact includes `mmsi`, `kind` (`vessel` or `aid_to_navigation`), `name`,
+  `callsign`, `imo_number`, `destination`, `ship_type`, `navigation_status`,
+  `latitude`, `longitude`, `speed_over_ground_knots`,
+  `course_over_ground_degrees`, `heading_degrees`, `length_metres`,
+  `beam_metres`, `msgs`, `first_seen`, `last_seen`, `age_sec` and `stale`.
+- `GET /api/maritime/vessels/stream` is an SSE stream of that same snapshot
+  object, sent immediately on connect and then once per second.
 - `POST /api/radio/tune` accepts `frequency_hz` and `modulation`, switches to
   Radio mode and tunes the receiver.
 - `POST /api/radio/modulation` accepts `modulation` and changes only the software
@@ -258,7 +315,10 @@ station is on air.
 - `POST /api/radio/settings` accepts `gain_tenths_db`, `squelch_db`,
   `bandwidth_hz`, `deemphasis_us` and `noise_suppression` and applies reception
   settings without retuning the frequency.
-- `POST /api/radar/activate` stops the radio worker and returns to Flight mode.
+- `POST /api/radar/activate` stops any Radio or Maritime worker and returns to
+  Flight mode.
+- `POST /api/maritime/activate` stops any Radio or Flight worker and switches to
+  Maritime AIS mode.
 - `GET /api/radio/audio` is a WebSocket of little-endian signed 16-bit mono PCM
   at 48 kHz.
 - `GET /api/radio/spectrum` is a WebSocket of JSON spectrum frames.
@@ -266,7 +326,7 @@ station is on air.
   Optional query parameters are `service`, `region`, `country`, `q` and `limit`.
 - `POST /api/catalogue/refresh` downloads and replaces the public catalogue data.
 
-The in-memory aircraft list resets when the backend restarts.
+The in-memory aircraft and AIS contact lists reset when the backend restarts.
 
 ## Configuration
 
@@ -294,7 +354,7 @@ pnpm run build
 
 ```text
 src/main.rs           Environment loading, wiring, listener and graceful shutdown
-src/api/              HTTP/SSE/WebSocket handlers only (flight, radio, catalogue, tuner, tracking)
+src/api/              HTTP/SSE/WebSocket handlers only (flight, maritime, radio, catalogue, tuner, tracking)
 src/tuner/            The single-tuner coordinator: mode switching, workers, shutdown signal
 src/hardware/         Shared rtl_tcp process ownership, connection and tuning commands
 src/flight/           ADS-B/Mode S decoding, ICAO tracking, expiry and the flight worker
@@ -303,6 +363,11 @@ src/flight/           ADS-B/Mode S decoding, ICAO tracking, expiry and the fligh
   tracking.rs         Tracking type registry and FormatProtocol contract
   decoder.rs          DF17/DF18 and standard Mode S frame decoders
   worker.rs           Flight worker loop
+src/maritime/         Maritime AIS profile
+  model.rs            AIS channel plan, vessel state, snapshot DTOs and expiry
+  decoder.rs          Dual-channel physical-layer decoder and AIS message mapping
+  tracker.rs          MMSI grouping, pruning and stale marking
+  worker.rs           Maritime worker loop
 src/radio/            Analog radio feature
   model.rs            Modulation, config, settings and validation
   state.rs            Shared radio state and audio/spectrum broadcast channels
@@ -315,7 +380,8 @@ src/catalogue/        Frequency catalogue feature
   sources.rs          External source fetchers and parsers
   geography.rs        Country/subdivision normalisation and boundary lookup
 frontend/src/         React modules and shared browser UI
-frontend/src/modules/ Flight, Radio and Spectrum modules (Frequency directory is inside Radio)
+frontend/src/modules/ Flight, Maritime, Radio and Spectrum modules (Frequency directory is inside Radio)
+frontend/src/VesselTable.tsx  AIS contact table and expandable contact details
 frontend/src/components/ui/  shadcn/ui components
 frontend/dist/        Generated Vite bundle served by Axum
 Cargo.toml            Rust dependencies
@@ -327,7 +393,16 @@ Main workflows:
 - **Flight:** `api/flight` → `flight::FlightTracker::snapshot` / SSE. The worker
   calls `flight::worker` → `flight::tracking::decode_signal` → `flight::decoder`
   → `FlightTracker::record`.
+- **Maritime:** `api/maritime` → `maritime::tracker::VesselTracker::snapshot` /
+  SSE. The worker calls `maritime::worker` → `maritime::decoder::AisDecoder` →
+  `VesselTracker::record`.
 - **Tune:** API handler → `tuner::TunerController` → `radio::worker` →
   `hardware::rtl_tcp`.
 - **Catalogue:** API handler → `catalogue::CatalogueState` → `catalogue::store`
   → SQLite; refresh also calls `catalogue::sources`.
+
+## Credits
+
+AIS physical-layer decoding uses the `xng-mode-ais` crate from
+[airframesio/xng](https://github.com/airframesio/xng) (MIT OR Apache-2.0).
+AIS message parsing uses the `ais` crate (Apache-2.0).

@@ -17,6 +17,7 @@ use http_body_util::BodyExt;
 use tower::ServiceExt;
 
 use crate::flight::tracker::FlightTracker;
+use crate::maritime::model::{ContactKind, VesselUpdate};
 
 fn test_controller() -> TunerController {
     let radio = RadioState::new(RadioConfig::default());
@@ -101,6 +102,138 @@ async fn planes_stream_sends_an_immediate_snapshot_event() {
     })
     .await;
     assert!(ended.is_ok(), "the SSE stream should close after shutdown");
+}
+
+#[tokio::test]
+async fn vessels_endpoint_returns_the_expected_envelope() {
+    let app = test_router(test_controller());
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/maritime/vessels")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), 200);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let payload: Value = serde_json::from_slice(&body).unwrap();
+
+    assert_eq!(payload["count"], 0);
+    assert_eq!(payload["active_secs"], 300);
+    assert_eq!(payload["expiry_secs"], 1800);
+    assert_eq!(payload["vessels"], json!([]));
+}
+
+#[tokio::test]
+async fn vessels_stream_sends_an_immediate_snapshot_event() {
+    let controller = test_controller();
+    let app = test_router(controller.clone());
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/maritime/vessels/stream")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), 200);
+    assert!(
+        response.headers()[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .starts_with("text/event-stream")
+    );
+
+    let mut body = response.into_body();
+    let frame = tokio::time::timeout(std::time::Duration::from_millis(500), body.frame())
+        .await
+        .expect("the initial snapshot should arrive promptly")
+        .expect("the stream should remain open")
+        .expect("the snapshot should be a data frame");
+    let data = frame.into_data().expect("the SSE event should carry data");
+    let text = String::from_utf8_lossy(&data);
+    let json_line = text
+        .lines()
+        .find_map(|line| line.strip_prefix("data: "))
+        .expect("the event should have a data field");
+    let payload: Value = serde_json::from_str(json_line).unwrap();
+
+    assert!(text.contains("retry: 1000"));
+    assert_eq!(payload["count"], 0);
+    assert_eq!(payload["active_secs"], 300);
+    assert_eq!(payload["expiry_secs"], 1800);
+
+    controller.shutdown();
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        while let Some(frame) = body.frame().await {
+            frame.expect("the stream should end cleanly after shutdown");
+        }
+    })
+    .await;
+    assert!(ended.is_ok(), "the SSE stream should close after shutdown");
+}
+
+#[tokio::test]
+async fn maritime_mode_can_be_activated_and_returns_tracked_vessels() {
+    let controller = test_controller();
+    controller.maritime().record(
+        VesselUpdate {
+            mmsi: 477_553_000,
+            kind: ContactKind::Vessel,
+            name: Some("MV Example".to_owned()),
+            speed_over_ground_knots: Some(12.4),
+            ..Default::default()
+        },
+        crate::maritime::tracker::unix_seconds(),
+    );
+
+    let activate_response = test_router(controller.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/maritime/activate")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(activate_response.status(), 200);
+    let body = activate_response
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes();
+    let payload: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(payload["mode"], "maritime");
+
+    let vessels_response = test_router(controller)
+        .oneshot(
+            Request::builder()
+                .uri("/api/maritime/vessels")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(vessels_response.status(), 200);
+    let body = vessels_response
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes();
+    let payload: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(payload["count"], 1);
+    assert_eq!(payload["vessels"][0]["mmsi"], 477_553_000);
+    assert_eq!(payload["vessels"][0]["name"], "MV Example");
+    assert_eq!(payload["vessels"][0]["speed_over_ground_knots"], 12.4);
+    assert_eq!(payload["vessels"][0]["kind"], "vessel");
 }
 
 #[tokio::test]

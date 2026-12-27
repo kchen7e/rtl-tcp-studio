@@ -16,3 +16,12 @@ pub(super) async fn activate_flight(
         .map(Json)
         .map_err(|message| api_error(StatusCode::SERVICE_UNAVAILABLE, message))
 }
+
+pub(super) async fn activate_maritime(
+    State(receiver): State<TunerController>,
+) -> Result<Json<TunerStatus>, ApiError> {
+    receiver
+        .activate_maritime()
+        .map(Json)
+        .map_err(|message| api_error(StatusCode::SERVICE_UNAVAILABLE, message))
+}

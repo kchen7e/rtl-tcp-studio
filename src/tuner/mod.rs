@@ -11,6 +11,7 @@ use crate::{
         tracking::{self, TrackingType},
         worker,
     },
+    maritime::{tracker::VesselTracker, worker as maritime_worker},
     radio::{
         Modulation, RadioConfig, RadioSettings, RadioState, RadioWorkerGuard,
         validate_radio_config, validate_radio_settings,
@@ -21,6 +22,7 @@ use crate::{
 #[serde(rename_all = "lowercase")]
 pub enum TunerMode {
     Radar,
+    Maritime,
     Radio,
 }
 
@@ -36,6 +38,7 @@ pub struct TunerStatus {
 struct ControllerInner {
     mode: TunerMode,
     flight_worker: Option<worker::WorkerGuard>,
+    maritime_worker: Option<maritime_worker::WorkerGuard>,
     radio_worker: Option<RadioWorkerGuard>,
 }
 
@@ -43,6 +46,7 @@ struct ControllerInner {
 pub struct TunerController {
     inner: Arc<Mutex<ControllerInner>>,
     flight: FlightTracker,
+    maritime: VesselTracker,
     radio: RadioState,
     sdr_enabled: bool,
     tracking_type: &'static TrackingType,
@@ -58,11 +62,13 @@ impl TunerController {
     ) -> Self {
         let tracking_type = tracking::default_tracking_type();
         let (shutdown, _) = watch::channel(false);
+        let maritime = VesselTracker::new();
         let flight_worker =
             sdr_enabled.then(|| worker::WorkerGuard::start(radar.clone(), tracking_type));
         let inner = ControllerInner {
             mode: TunerMode::Radar,
             flight_worker,
+            maritime_worker: None,
             radio_worker: None,
         };
 
@@ -73,6 +79,7 @@ impl TunerController {
         Self {
             inner: Arc::new(Mutex::new(inner)),
             flight: radar,
+            maritime,
             radio,
             sdr_enabled,
             tracking_type,
@@ -103,6 +110,10 @@ impl TunerController {
 
     pub fn flight(&self) -> FlightTracker {
         self.flight.clone()
+    }
+
+    pub fn maritime(&self) -> VesselTracker {
+        self.maritime.clone()
     }
 
     pub fn radio(&self) -> RadioState {
@@ -142,6 +153,12 @@ impl TunerController {
 
         if self.sdr_enabled {
             if let Some(worker) = inner.flight_worker.take() {
+                worker.stop();
+            }
+            if let Some(worker) = inner.maritime_worker.take() {
+                worker.stop();
+            }
+            if let Some(worker) = inner.radio_worker.take() {
                 worker.stop();
             }
             inner.radio_worker = Some(RadioWorkerGuard::start(
@@ -206,6 +223,12 @@ impl TunerController {
             if let Some(worker) = inner.radio_worker.take() {
                 worker.stop();
             }
+            if let Some(worker) = inner.maritime_worker.take() {
+                worker.stop();
+            }
+            if let Some(worker) = inner.flight_worker.take() {
+                worker.stop();
+            }
             inner.flight_worker = Some(worker::WorkerGuard::start(
                 self.flight.clone(),
                 self.tracking_type,
@@ -216,13 +239,42 @@ impl TunerController {
         Ok(self.status_for(TunerMode::Radar))
     }
 
+    pub fn activate_maritime(&self) -> Result<TunerStatus, String> {
+        let mut inner = self.lock_inner();
+        if inner.mode == TunerMode::Maritime {
+            return Ok(self.status_for(TunerMode::Maritime));
+        }
+
+        if self.sdr_enabled {
+            if let Some(worker) = inner.radio_worker.take() {
+                worker.stop();
+            }
+            if let Some(worker) = inner.flight_worker.take() {
+                worker.stop();
+            }
+            if let Some(worker) = inner.maritime_worker.take() {
+                worker.stop();
+            }
+            inner.maritime_worker =
+                Some(maritime_worker::WorkerGuard::start(self.maritime.clone()));
+        }
+        inner.mode = TunerMode::Maritime;
+
+        Ok(self.status_for(TunerMode::Maritime))
+    }
+
     pub fn shutdown(&self) {
         self.shutdown.send_replace(true);
-        let (flight_worker, radio_worker) = {
+        let (flight_worker, maritime_worker, radio_worker) = {
             let mut inner = self.lock_inner();
-            (inner.flight_worker.take(), inner.radio_worker.take())
+            (
+                inner.flight_worker.take(),
+                inner.maritime_worker.take(),
+                inner.radio_worker.take(),
+            )
         };
         drop(flight_worker);
+        drop(maritime_worker);
         drop(radio_worker);
     }
 }

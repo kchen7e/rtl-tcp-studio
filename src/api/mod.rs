@@ -11,14 +11,16 @@ use crate::{catalogue::CatalogueState, tuner::TunerController};
 
 use catalogue::{get_catalogue, refresh_catalogue};
 use flight::{get_planes, planes_stream};
+use maritime::{get_vessels, vessels_stream};
 use radio::{
     radio_audio_socket, radio_spectrum_socket, set_radio_modulation, set_radio_settings, tune_radio,
 };
 use tracking::get_tracking_types;
-use tuner::{activate_flight, get_status};
+use tuner::{activate_flight, activate_maritime, get_status};
 
 mod catalogue;
 mod flight;
+mod maritime;
 mod radio;
 mod tracking;
 mod tuner;
@@ -33,6 +35,8 @@ pub fn router(receiver: TunerController, catalogue: CatalogueState) -> Router {
     Router::new()
         .route("/api/planes", get(get_planes))
         .route("/api/planes/stream", get(planes_stream))
+        .route("/api/maritime/vessels", get(get_vessels))
+        .route("/api/maritime/vessels/stream", get(vessels_stream))
         .route("/api/health", get(health))
         .route("/api/receiver/status", get(get_status))
         .route("/api/tracking/types", get(get_tracking_types))
@@ -40,6 +44,7 @@ pub fn router(receiver: TunerController, catalogue: CatalogueState) -> Router {
         .route("/api/radio/modulation", post(set_radio_modulation))
         .route("/api/radio/settings", post(set_radio_settings))
         .route("/api/radar/activate", post(activate_flight))
+        .route("/api/maritime/activate", post(activate_maritime))
         .route("/api/radio/audio", get(radio_audio_socket))
         .route("/api/radio/spectrum", get(radio_spectrum_socket))
         .route("/api/catalogue", get(get_catalogue))
