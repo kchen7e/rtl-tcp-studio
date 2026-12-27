@@ -81,6 +81,11 @@ The ICAO (International Civil Aviation Organization) address is cached in a
 separate identity table for 5 minutes after expiry. If the aircraft returns
 within that time, its previously learned callsign and squawk are restored.
 
+Flight updates use a Server-Sent Events (SSE) stream at `/api/planes/stream`.
+The server pushes the same snapshot shape as `/api/planes` once per second;
+the browser uses the built-in `EventSource` reconnection behaviour. The
+snapshot endpoint remains available for one-off requests.
+
 Only contacts with at least two received messages are shown. Single-message
 DF17/DF18 (Downlink Format 17/18) frames are kept in memory for the window, so
 a second message promotes them to the table, but one-off pings and noise do not
@@ -224,6 +229,10 @@ station is on air.
   `callsign`, `altitude`, `latitude`, `longitude`, `groundspeed`, `track`,
   `squawk`, `msgs`, `first_seen`, `last_seen`, `trail`, `age_sec`, and
   `stale`.
+- `GET /api/planes/stream` is a Server-Sent Events (SSE) stream of that same
+  snapshot object, sent immediately on connect and then once per second. It
+  uses the default `message` event and advertises a one-second retry delay;
+  `KeepAlive` comments keep idle connections from timing out.
 - `GET /api/tracking/types` returns the current tracking type and the
   tracking/protocol registry with availability and unavailable reasons.
 - `GET /api/receiver/status` returns the active receiver mode and radio settings.

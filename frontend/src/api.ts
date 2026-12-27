@@ -2,7 +2,6 @@ import type {
   CatalogueRefreshReport,
   CatalogueResponse,
   Modulation,
-  PlanesResponse,
   RadioConfig,
   RadioSettings,
   ReceiverStatus,
@@ -26,10 +25,6 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   return (await response.json()) as T
-}
-
-export function fetchPlanes(signal?: AbortSignal): Promise<PlanesResponse> {
-  return apiRequest<PlanesResponse>('/api/planes', { signal })
 }
 
 export function fetchReceiverStatus(): Promise<ReceiverStatus> {

@@ -15,17 +15,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { fetchPlanes } from '../api'
 import { AircraftTable } from '../AircraftTable'
 import { RadarCanvas } from '../RadarCanvas'
-import type { Plane, UnitSystem } from '../types'
+import type { Plane, PlanesResponse, UnitSystem } from '../types'
 
 const RANGE_OPTIONS_KM = [25, 50, 100, 200]
-const REFRESH_INTERVAL_MS = 1000
-
-function isAbortError(error: unknown): boolean {
-  return error instanceof DOMException && error.name === 'AbortError'
-}
 
 function formatTime(value: Date): string {
   return value.toLocaleTimeString('en-GB', { hour12: false })
@@ -50,36 +44,31 @@ export function FlightModule() {
 
   useEffect(() => {
     let cancelled = false
-    let request: AbortController | undefined
-    let refreshTimer: number | undefined
-
-    const refresh = async () => {
-      request = new AbortController()
-
+    const source = new EventSource('/api/planes/stream')
+    source.onopen = () => {
+      if (!cancelled) setErrorMessage(null)
+    }
+    source.onmessage = (event) => {
+      if (cancelled) return
       try {
-        const data = await fetchPlanes(request.signal)
-        if (cancelled) return
-
+        const data = JSON.parse(event.data) as PlanesResponse
         setPlanes(data.planes)
         setHasLoaded(true)
         setErrorMessage(null)
         setLastUpdated(new Date())
-      } catch (caught) {
-        if (cancelled || isAbortError(caught)) return
-        setErrorMessage('Connection to the radar backend was lost. Retrying…')
-      } finally {
-        if (!cancelled) {
-          refreshTimer = window.setTimeout(() => void refresh(), REFRESH_INTERVAL_MS)
-        }
+      } catch {
+        setErrorMessage('The radar stream sent an invalid update.')
+      }
+    }
+    source.onerror = () => {
+      if (!cancelled) {
+        setErrorMessage('Connection to the radar stream was lost. Retrying…')
       }
     }
 
-    void refresh()
-
     return () => {
       cancelled = true
-      request?.abort()
-      window.clearTimeout(refreshTimer)
+      source.close()
     }
   }, [])
 

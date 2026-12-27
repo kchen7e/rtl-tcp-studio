@@ -1958,6 +1958,7 @@ dependencies = [
  "calamine",
  "chrono",
  "csv",
+ "futures-util",
  "http-body-util",
  "nnnoiseless",
  "reqwest",

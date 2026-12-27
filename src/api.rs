@@ -1,3 +1,5 @@
+use std::{convert::Infallible, time::Duration};
+
 use axum::{
     Extension, Json, Router,
     extract::{
@@ -5,9 +7,13 @@ use axum::{
         ws::{Message, WebSocket, WebSocketUpgrade},
     },
     http::StatusCode,
-    response::{IntoResponse, Response},
+    response::{
+        IntoResponse, Response,
+        sse::{Event, KeepAlive, Sse},
+    },
     routing::{get, post},
 };
+use futures_util::{Stream, stream};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
@@ -29,6 +35,7 @@ fn api_error(status: StatusCode, message: impl Into<String>) -> ApiError {
 pub fn router(receiver: ReceiverController, catalogue: CatalogueState) -> Router {
     Router::new()
         .route("/api/planes", get(get_planes))
+        .route("/api/planes/stream", get(planes_stream))
         .route("/api/health", get(health))
         .route("/api/receiver/status", get(get_status))
         .route("/api/tracking/types", get(get_tracking_types))
@@ -46,6 +53,24 @@ pub fn router(receiver: ReceiverController, catalogue: CatalogueState) -> Router
 
 async fn get_planes(State(receiver): State<ReceiverController>) -> Json<PlanesResponse> {
     Json(receiver.radar().snapshot())
+}
+
+async fn planes_stream(
+    State(receiver): State<ReceiverController>,
+) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let stream = stream::unfold((receiver.radar(), true), |(radar, first)| async move {
+        if !first {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        let snapshot = radar.snapshot();
+        let event = Event::default()
+            .retry(Duration::from_secs(1))
+            .json_data(&snapshot)
+            .unwrap_or_else(|_| Event::default().comment("aircraft snapshot could not be encoded"));
+        Some((Ok::<_, Infallible>(event), (radar, false)))
+    });
+
+    Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
 async fn health() -> Json<Value> {
@@ -235,6 +260,47 @@ mod tests {
         assert_eq!(payload["expiry_secs"], 60);
         assert_eq!(payload["identity_cache_secs"], 300);
         assert_eq!(payload["planes"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn planes_stream_sends_an_immediate_snapshot_event() {
+        let app = test_router(test_controller());
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/planes/stream")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), 200);
+        assert!(
+            response.headers()[header::CONTENT_TYPE]
+                .to_str()
+                .unwrap()
+                .starts_with("text/event-stream")
+        );
+
+        let mut body = response.into_body();
+        let frame = tokio::time::timeout(std::time::Duration::from_millis(500), body.frame())
+            .await
+            .expect("the initial snapshot should arrive promptly")
+            .expect("the stream should remain open")
+            .expect("the snapshot should be a data frame");
+        let data = frame.into_data().expect("the SSE event should carry data");
+        let text = String::from_utf8_lossy(&data);
+        let json_line = text
+            .lines()
+            .find_map(|line| line.strip_prefix("data: "))
+            .expect("the event should have a data field");
+        let payload: Value = serde_json::from_str(json_line).unwrap();
+
+        assert!(text.contains("retry: 1000"));
+        assert_eq!(payload["count"], 0);
+        assert_eq!(payload["active_secs"], 8);
+        assert_eq!(payload["expiry_secs"], 60);
     }
 
     #[tokio::test]
