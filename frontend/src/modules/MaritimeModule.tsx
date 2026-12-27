@@ -7,8 +7,20 @@ import {
   AlertTitle,
 } from '@/components/ui/alert'
 import { Card, CardContent } from '@/components/ui/card'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { RadarCanvas } from '../RadarCanvas'
+import { vesselRadarPlot } from '../maritime-radar'
+import { MARITIME_REFERENCES } from '../radar-geometry'
 import { VesselDetails, VesselTable } from '../VesselTable'
 import type { VesselsResponse } from '../types'
+
+const RANGE_OPTIONS_KM = [25, 50, 100, 200]
 
 function formatTime(value: Date): string {
   return value.toLocaleTimeString('en-GB', { hour12: false })
@@ -37,6 +49,7 @@ export function MaritimeModule({ sdrEnabled }: { sdrEnabled: boolean }) {
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
   const [selectedMmsi, setSelectedMmsi] = useState<number | null>(null)
+  const [rangeKm, setRangeKm] = useState(50)
 
   useEffect(() => {
     let cancelled = false
@@ -77,6 +90,10 @@ export function MaritimeModule({ sdrEnabled }: { sdrEnabled: boolean }) {
       vessel.kind === 'vessel' &&
       (vessel.speed_over_ground_knots ?? 0) >= 0.5,
   ).length
+  const radarPlot = vesselRadarPlot(vessels, selectedMmsi)
+  const hasPositioned = vessels.some(
+    (vessel) => vessel.latitude != null && vessel.longitude != null,
+  )
   const selectedVessel =
     selectedMmsi != null
       ? (vessels.find((vessel) => vessel.mmsi === selectedMmsi) ?? null)
@@ -139,7 +156,84 @@ export function MaritimeModule({ sdrEnabled }: { sdrEnabled: boolean }) {
         </Alert>
       )}
 
-      {selectedVessel && <VesselDetails vessel={selectedVessel} />}
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_clamp(320px,30vw,400px)]">
+        <section
+          aria-label="AIS radar scope"
+          className="relative h-[min(52svh,520px)] min-h-[340px] overflow-hidden rounded-xl border border-border bg-[#070d19] lg:h-auto lg:min-h-[420px]"
+        >
+          <RadarCanvas
+            plot={radarPlot}
+            rangeKm={rangeKm}
+            references={MARITIME_REFERENCES}
+            ariaLabel="AIS radar display showing detected vessels and aids to navigation relative to Coomera"
+          />
+
+          <div className="absolute top-3.5 right-3.5 flex items-center gap-2 rounded-lg border border-border bg-card/85 px-3 py-1.5 text-xs shadow-lg backdrop-blur-md max-sm:top-2.5 max-sm:right-2.5 max-sm:py-1 max-sm:pr-2 max-sm:pl-2.5">
+            <label htmlFor="maritime-range-select" className="font-semibold">
+              Range
+            </label>
+            <Select
+              value={String(rangeKm)}
+              onValueChange={(value) => setRangeKm(Number(value))}
+            >
+              <SelectTrigger
+                id="maritime-range-select"
+                size="sm"
+                className="h-7 min-w-[86px] text-xs"
+                aria-label="AIS radar range"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent position="popper" align="start">
+                {RANGE_OPTIONS_KM.map((option) => (
+                  <SelectItem key={option} value={String(option)}>
+                    {option} km
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          {!hasPositioned && (
+            <div className="pointer-events-none absolute inset-0 grid place-items-center px-6 text-center text-xs leading-relaxed text-muted-foreground">
+              <p>
+                {snapshot
+                  ? 'No positioned AIS contacts yet. Only contacts reporting a valid position appear here.'
+                  : 'Listening for AIS…'}
+              </p>
+            </div>
+          )}
+
+          <div className="pointer-events-none absolute bottom-3 left-3 hidden items-center gap-3 rounded-md border border-border/70 bg-[#070d19]/85 px-2 py-1 text-[10px] text-muted-foreground sm:flex">
+            <span className="flex items-center gap-1.5">
+              <span className="size-2 rounded-full bg-teal-400" />
+              Vessel
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="size-2 rotate-45 bg-purple-400" />
+              Aid to navigation
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="size-2 rounded-full bg-yellow-400" />
+              Selected
+            </span>
+          </div>
+        </section>
+
+        <aside className="flex min-h-[280px] flex-col lg:min-h-0">
+          {selectedVessel ? (
+            <VesselDetails vessel={selectedVessel} />
+          ) : (
+            <div className="flex flex-1 flex-col items-center justify-center rounded-lg border border-dashed border-border bg-[#111c33]/50 px-5 py-8 text-center">
+              <p className="text-sm font-medium">Contact details</p>
+              <p className="mt-1 max-w-xs text-xs leading-relaxed text-muted-foreground">
+                Select a vessel or aid to navigation in the table to highlight
+                it on the radar and show its AIS details here.
+              </p>
+            </div>
+          )}
+        </aside>
+      </div>
 
       <VesselTable
         vessels={vessels}

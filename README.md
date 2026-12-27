@@ -171,6 +171,14 @@ Maritime updates use the `/api/maritime/vessels` snapshot and the
 AIS profile; its info icon includes the centre frequency, sample rate, channel
 frequencies, modulation and gain.
 
+The Maritime tab includes a radar-style plot centred on Coomera with
+25/50/100/200 km range selection. Positioned vessels are drawn as
+heading-oriented boat markers with speed/course vectors; aids to navigation use
+diamond markers, stale contacts are dimmed, and the selected contact is
+highlighted. The plot shares the `RadarCanvas` mechanics with Flight: each
+profile supplies a `RadarPlot` object containing its data, target identity,
+position lookup and domain-specific drawing callback.
+
 ## Tracking types and protocol registry
 
 The Flight profile uses a separate `tracking` module. A `TrackingType` owns the tuner
@@ -381,7 +389,12 @@ src/catalogue/        Frequency catalogue feature
   geography.rs        Country/subdivision normalisation and boundary lookup
 frontend/src/         React modules and shared browser UI
 frontend/src/modules/ Flight, Maritime, Radio and Spectrum modules (Frequency directory is inside Radio)
-frontend/src/VesselTable.tsx  AIS contact table and expandable contact details
+frontend/src/RadarCanvas.tsx  Shared canvas mechanics and the RadarPlot contract
+frontend/src/radar-geometry.ts  Home position, local projection and geographic references
+frontend/src/flight-radar.ts  Aircraft plot mapping and drawing
+frontend/src/maritime-radar.ts Vessel/aid plot mapping, markers and course vectors
+frontend/src/radar-style.ts  Shared radar colours, selection ring and label drawing
+frontend/src/VesselTable.tsx  AIS contact table and contact detail panel
 frontend/src/components/ui/  shadcn/ui components
 frontend/dist/        Generated Vite bundle served by Axum
 Cargo.toml            Rust dependencies
@@ -396,6 +409,9 @@ Main workflows:
 - **Maritime:** `api/maritime` → `maritime::tracker::VesselTracker::snapshot` /
   SSE. The worker calls `maritime::worker` → `maritime::decoder::AisDecoder` →
   `VesselTracker::record`.
+- **Radar drawing:** `RadarCanvas` owns projection, range rings, references,
+  culling and canvas mechanics; `flight-radar` and `maritime-radar` inject
+  `RadarPlot` data and drawing callbacks.
 - **Tune:** API handler → `tuner::TunerController` → `radio::worker` →
   `hardware::rtl_tcp`.
 - **Catalogue:** API handler → `catalogue::CatalogueState` → `catalogue::store`

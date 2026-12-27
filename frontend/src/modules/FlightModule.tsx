@@ -18,6 +18,8 @@ import {
 import { AircraftTable } from '../AircraftTable'
 import { OtherContactsTable } from '../OtherContactsTable'
 import { RadarCanvas } from '../RadarCanvas'
+import { aircraftRadarPlot } from '../flight-radar'
+import { LANDMARKS } from '../radar-geometry'
 import type { Plane, PlanesResponse, UnitSystem } from '../types'
 
 const RANGE_OPTIONS_KM = [25, 50, 100, 200]
@@ -98,6 +100,7 @@ export function FlightModule() {
   const otherPlanes = planes.filter(
     (plane) => plane.latitude == null || plane.longitude == null,
   )
+  const radarPlot = aircraftRadarPlot(planes, selectedIcao, unitSystem)
 
   return (
     <main className="flex min-h-0 flex-1 flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_clamp(400px,32vw,440px)]">
@@ -106,10 +109,10 @@ export function FlightModule() {
         aria-label="Radar scope"
       >
         <RadarCanvas
-          planes={positionedPlanes}
+          plot={radarPlot}
           rangeKm={rangeKm}
-          selectedIcao={selectedIcao}
-          unitSystem={unitSystem}
+          references={LANDMARKS}
+          ariaLabel="Radar display showing detected aircraft relative to Coomera"
         />
 
         <div className="absolute top-3.5 right-3.5 flex items-center gap-2 rounded-lg border border-border bg-card/85 px-3 py-1.5 text-xs shadow-lg backdrop-blur-md max-sm:top-2.5 max-sm:right-2.5 max-sm:py-1 max-sm:pr-2 max-sm:pl-2.5">

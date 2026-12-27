@@ -1,20 +1,50 @@
 import { useEffect, useRef } from 'react'
-import { LANDMARKS, toKilometres } from './radar-geometry'
-import type { Plane, UnitSystem } from './types'
+import { type Landmark, toKilometres } from './radar-geometry'
+import { RADAR_BACKGROUND } from './radar-style'
 
-interface RadarCanvasProps {
-  planes: Plane[]
-  rangeKm: number
-  selectedIcao: string | null
-  unitSystem: UnitSystem
+export interface RadarPoint {
+  latitude: number
+  longitude: number
 }
 
-export function RadarCanvas({
-  planes,
+export interface RadarView {
+  x: number
+  y: number
+  selected: boolean
+  project: (latitude: number, longitude: number) => { x: number; y: number }
+}
+
+/**
+ * A domain-supplied radar layer: its data plus the geometry and drawing
+ * callbacks needed by the shared canvas. The canvas owns the mechanics
+ * (sizing, projection, range rings, references and culling); the plot owns
+ * what each target looks like.
+ */
+export interface RadarPlot<T> {
+  targets: T[]
+  selectedId: string | null
+  id: (target: T) => string
+  position: (target: T) => RadarPoint | null
+  draw: (
+    context: CanvasRenderingContext2D,
+    target: T,
+    view: RadarView,
+  ) => void
+}
+
+interface RadarCanvasProps<T> {
+  plot: RadarPlot<T>
+  rangeKm: number
+  references: Landmark[]
+  ariaLabel: string
+}
+
+export function RadarCanvas<T>({
+  plot,
   rangeKm,
-  selectedIcao,
-  unitSystem,
-}: RadarCanvasProps) {
+  references,
+  ariaLabel,
+}: RadarCanvasProps<T>) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
 
   useEffect(() => {
@@ -38,7 +68,7 @@ export function RadarCanvas({
       }
 
       context.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0)
-      context.fillStyle = '#070d19'
+      context.fillStyle = RADAR_BACKGROUND
       context.fillRect(0, 0, bounds.width, bounds.height)
 
       const centreX = bounds.width / 2
@@ -48,6 +78,13 @@ export function RadarCanvas({
         1,
         (Math.min(centreX, centreY) - 30) / maximumRangeKm,
       )
+      const project = (latitude: number, longitude: number) => {
+        const { deltaX, deltaY } = toKilometres(latitude, longitude)
+        return {
+          x: centreX + deltaX * pixelsPerKm,
+          y: centreY - deltaY * pixelsPerKm,
+        }
+      }
 
       context.strokeStyle = '#16243d'
       context.fillStyle = '#475569'
@@ -75,99 +112,38 @@ export function RadarCanvas({
       context.lineTo(bounds.width - 15, centreY)
       context.stroke()
 
-      for (const landmark of LANDMARKS) {
-        const { deltaX, deltaY } = toKilometres(
-          landmark.latitude,
-          landmark.longitude,
+      for (const reference of references) {
+        const referencePoint = project(
+          reference.latitude,
+          reference.longitude,
         )
-        const landmarkX = centreX + deltaX * pixelsPerKm
-        const landmarkY = centreY - deltaY * pixelsPerKm
 
-        context.fillStyle = landmark.colour
+        context.fillStyle = reference.colour
         context.beginPath()
-        context.arc(landmarkX, landmarkY, 3.5, 0, Math.PI * 2)
+        context.arc(referencePoint.x, referencePoint.y, 3.5, 0, Math.PI * 2)
         context.fill()
         context.fillText(
-          landmark.name,
-          landmarkX + 6,
-          landmarkY + 4,
+          reference.name,
+          referencePoint.x + 6,
+          referencePoint.y + 4,
         )
       }
 
-      for (const plane of planes) {
-        if (plane.latitude == null || plane.longitude == null) continue
+      for (const target of plot.targets) {
+        const position = plot.position(target)
+        if (!position) continue
 
-        const isSelected = plane.icao === selectedIcao
-
-        if (plane.trail.length > 1) {
-          context.setLineDash(plane.stale ? [4, 4] : [])
-          context.strokeStyle = isSelected
-            ? plane.stale
-              ? '#a16207'
-              : '#facc15'
-            : plane.stale
-              ? 'rgba(100, 116, 139, 0.65)'
-              : 'rgba(56, 189, 248, 0.55)'
-          context.lineWidth = isSelected ? 2.5 : 1.5
-          context.beginPath()
-
-          plane.trail.forEach((point, index) => {
-            const { deltaX, deltaY } = toKilometres(point[0], point[1])
-            const trailX = centreX + deltaX * pixelsPerKm
-            const trailY = centreY - deltaY * pixelsPerKm
-
-            if (index === 0) {
-              context.moveTo(trailX, trailY)
-            } else {
-              context.lineTo(trailX, trailY)
-            }
-          })
-          context.stroke()
-          context.setLineDash([])
+        const { x, y } = project(position.latitude, position.longitude)
+        if (x < -20 || x > bounds.width + 20 || y < -20 || y > bounds.height + 20) {
+          continue
         }
 
-        const { deltaX, deltaY } = toKilometres(plane.latitude, plane.longitude)
-        const planeX = centreX + deltaX * pixelsPerKm
-        const planeY = centreY - deltaY * pixelsPerKm
-
-        context.save()
-        context.translate(planeX, planeY)
-        context.rotate(((plane.track ?? 0) * Math.PI) / 180)
-        context.fillStyle = isSelected
-          ? plane.stale
-            ? '#a16207'
-            : '#facc15'
-          : plane.stale
-            ? '#64748b'
-            : '#38bdf8'
-        context.beginPath()
-        context.moveTo(0, -9)
-        context.lineTo(6, 7)
-        context.lineTo(0, 4)
-        context.lineTo(-6, 7)
-        context.closePath()
-        context.fill()
-        context.restore()
-
-        context.fillStyle = isSelected
-          ? plane.stale
-            ? '#ca8a04'
-            : '#fef08a'
-          : plane.stale
-            ? '#64748b'
-            : '#f8fafc'
-        context.font = 'bold 11px sans-serif'
-        const altitude =
-          plane.altitude == null
-            ? '?'
-            : unitSystem === 'metric'
-              ? `${Math.round(plane.altitude * 0.3048)} m`
-              : `${plane.altitude.toLocaleString('en-GB')} ft`
-        context.fillText(
-          `${plane.callsign || plane.icao} (${altitude})`,
-          planeX + 9,
-          planeY - 3,
-        )
+        plot.draw(context, target, {
+          x,
+          y,
+          selected: plot.id(target) === plot.selectedId,
+          project,
+        })
       }
     }
 
@@ -181,14 +157,14 @@ export function RadarCanvas({
       resizeObserver.disconnect()
       window.removeEventListener('resize', draw)
     }
-  }, [planes, rangeKm, selectedIcao, unitSystem])
+  }, [plot, rangeKm, references])
 
   return (
     <canvas
       ref={canvasRef}
       className="block h-full w-full"
       role="img"
-      aria-label="Radar display showing detected aircraft relative to Coomera"
+      aria-label={ariaLabel}
     />
   )
 }

@@ -43,6 +43,27 @@ export const LANDMARKS: Landmark[] = [
   },
 ]
 
+export const MARITIME_REFERENCES: Landmark[] = [
+  {
+    name: 'Coomera (You)',
+    latitude: HOME.latitude,
+    longitude: HOME.longitude,
+    colour: '#38bdf8',
+  },
+  {
+    name: 'Brisbane CBD',
+    latitude: -27.4705,
+    longitude: 153.026,
+    colour: '#64748b',
+  },
+  {
+    name: 'Surfers Paradise',
+    latitude: -28.0027,
+    longitude: 153.43,
+    colour: '#64748b',
+  },
+]
+
 export function toKilometres(latitude: number, longitude: number) {
   const deltaY = (latitude - HOME.latitude) * 111.32
   const deltaX =

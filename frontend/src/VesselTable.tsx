@@ -8,19 +8,16 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { contactKindLabel, formatMmsi } from './vessel-format'
+import {
+  contactKindLabel,
+  formatMmsi,
+  vesselDisplayName,
+} from './vessel-format'
 import type { Vessel } from './types'
 
 const HEAD_CLASS =
   'h-auto px-1 py-1.5 text-[11px] font-semibold text-muted-foreground'
 const CELL_CLASS = 'px-1 py-1.5 align-top tabular-nums'
-
-function contactDisplayName(vessel: Vessel): string {
-  if (vessel.name) return vessel.name
-  return vessel.kind === 'aid_to_navigation'
-    ? 'Unnamed aid to navigation'
-    : 'Unnamed vessel'
-}
 
 interface VesselTableProps {
   vessels: Vessel[]
@@ -93,7 +90,7 @@ export function VesselTable({
         <TableBody>
           {vessels.map((vessel) => {
             const isSelected = vessel.mmsi === selectedMmsi
-            const name = contactDisplayName(vessel)
+            const name = vesselDisplayName(vessel)
             const kind = contactKindLabel(vessel.kind)
             const rowClass = [
               'cursor-pointer',
@@ -220,18 +217,18 @@ export function VesselDetails({ vessel }: { vessel: Vessel }) {
 
   return (
     <section
-      aria-label={`${contactDisplayName(vessel)} details`}
-      className="mb-3 shrink-0 rounded-lg border border-border bg-[#111c33] p-3"
+      aria-label={`${vesselDisplayName(vessel)} details`}
+      className="flex h-full flex-col rounded-lg border border-border bg-[#111c33] p-3"
     >
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="text-sm font-medium text-primary">
-          {contactDisplayName(vessel)}
+          {vesselDisplayName(vessel)}
         </h3>
         <span className="text-[10px] text-muted-foreground">
           MMSI {formatMmsi(vessel.mmsi)} · {kind}
         </span>
       </div>
-      <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-[11px] sm:grid-cols-3 lg:grid-cols-4">
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-[11px]">
         <Detail label="Type" value={vessel.ship_type ?? kind} />
         <Detail
           label="Navigation status"
