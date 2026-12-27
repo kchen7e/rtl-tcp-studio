@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { CircleAlert } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
@@ -20,8 +20,14 @@ import { OtherContactsTable } from '../OtherContactsTable'
 import { RadarCanvas } from '../RadarCanvas'
 import { ReceiverNotice } from '../ReceiverNotice'
 import { aircraftRadarPlot } from '../flight-radar'
-import { LANDMARKS } from '../radar-geometry'
-import type { Plane, PlanesResponse, ReceiverIssue, UnitSystem } from '../types'
+import { flightReferences } from '../radar-geometry'
+import type {
+  ObserverLocation,
+  Plane,
+  PlanesResponse,
+  ReceiverIssue,
+  UnitSystem,
+} from '../types'
 
 const RANGE_OPTIONS_KM = [25, 50, 100, 200]
 
@@ -29,7 +35,7 @@ function formatTime(value: Date): string {
   return value.toLocaleTimeString('en-GB', { hour12: false })
 }
 
-export function FlightModule() {
+export function FlightModule({ observer }: { observer: ObserverLocation }) {
   const [planes, setPlanes] = useState<Plane[]>([])
   const [hasLoaded, setHasLoaded] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
@@ -104,18 +110,20 @@ export function FlightModule() {
     (plane) => plane.latitude == null || plane.longitude == null,
   )
   const radarPlot = aircraftRadarPlot(planes, selectedIcao, unitSystem)
+  const references = useMemo(() => flightReferences(observer), [observer])
 
   return (
     <main className="flex min-h-0 flex-1 flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_clamp(400px,32vw,440px)]">
       <section
-        className="relative h-[min(58svh,560px)] min-h-[360px] flex-none overflow-hidden max-sm:h-[min(52svh,480px)] lg:h-auto lg:min-h-0"
+        className="relative h-[min(58svh,560px)] min-h-90 flex-none overflow-hidden max-sm:h-[min(52svh,480px)] lg:h-auto lg:min-h-0"
         aria-label="Radar scope"
       >
         <RadarCanvas
           plot={radarPlot}
           rangeKm={rangeKm}
-          references={LANDMARKS}
-          ariaLabel="Radar display showing detected aircraft relative to Coomera"
+          origin={observer}
+          references={references}
+          ariaLabel="Radar display showing detected aircraft relative to your receiver location"
         />
 
         <div className="absolute top-3.5 right-3.5 flex items-center gap-2 rounded-lg border border-border bg-card/85 px-3 py-1.5 text-xs shadow-lg backdrop-blur-md max-sm:top-2.5 max-sm:right-2.5 max-sm:py-1 max-sm:pr-2 max-sm:pl-2.5">
@@ -129,7 +137,7 @@ export function FlightModule() {
             <SelectTrigger
               id="range-select"
               size="sm"
-              className="h-7 min-w-[86px] text-xs"
+              className="h-7 min-w-21.5 text-xs"
               aria-label="Radar range"
             >
               <SelectValue />
@@ -198,6 +206,7 @@ export function FlightModule() {
           selectedIcao={selectedIcao}
           hasLoaded={hasLoaded}
           unitSystem={unitSystem}
+          origin={observer}
           emptyTitle="No positioned aircraft yet"
           emptyDescription={
             otherPlanes.length > 0

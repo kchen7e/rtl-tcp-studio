@@ -8,7 +8,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { toKilometres } from './radar-geometry'
+import { type GeoPoint, toKilometres } from './radar-geometry'
 import type { Plane, UnitSystem } from './types'
 
 interface AircraftTableProps {
@@ -16,6 +16,7 @@ interface AircraftTableProps {
   selectedIcao: string | null
   hasLoaded: boolean
   unitSystem: UnitSystem
+  origin: GeoPoint
   emptyTitle?: string
   emptyDescription?: string
   onSelect: (icao: string) => void
@@ -29,6 +30,7 @@ export function AircraftTable({
   selectedIcao,
   hasLoaded,
   unitSystem,
+  origin,
   emptyTitle = 'No aircraft detected yet',
   emptyDescription = 'New messages will appear here automatically.',
   onSelect,
@@ -83,7 +85,11 @@ export function AircraftTable({
             const isSelected = plane.icao === selectedIcao
             const distanceText =
               plane.latitude != null && plane.longitude != null
-                ? toKilometres(plane.latitude, plane.longitude).distance.toFixed(1)
+                ? toKilometres(
+                    plane.latitude,
+                    plane.longitude,
+                    origin,
+                  ).distance.toFixed(1)
                 : '-'
 
             return (

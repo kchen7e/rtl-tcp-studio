@@ -1,5 +1,18 @@
 export type TrailPoint = [latitude: number, longitude: number, timestamp: number]
 
+export type ObserverLocationSource =
+  | 'default'
+  | 'live'
+  | 'manual'
+  | 'remembered'
+
+export interface ObserverLocation {
+  latitude: number
+  longitude: number
+  accuracyMetres: number | null
+  source: ObserverLocationSource
+}
+
 export type IssueSeverity = 'warning' | 'error'
 
 export interface ReceiverIssue {

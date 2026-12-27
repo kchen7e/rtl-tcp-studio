@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { CircleAlert, Ship } from 'lucide-react'
 
 import {
@@ -17,9 +17,13 @@ import {
 import { RadarCanvas } from '../RadarCanvas'
 import { ReceiverNotice } from '../ReceiverNotice'
 import { vesselRadarPlot } from '../maritime-radar'
-import { MARITIME_REFERENCES } from '../radar-geometry'
+import { maritimeReferences } from '../radar-geometry'
 import { VesselDetails, VesselTable } from '../VesselTable'
-import type { ReceiverIssue, VesselsResponse } from '../types'
+import type {
+  ObserverLocation,
+  ReceiverIssue,
+  VesselsResponse,
+} from '../types'
 
 const RANGE_OPTIONS_KM = [25, 50, 100, 200]
 
@@ -45,7 +49,13 @@ function MetricCard({ label, value }: { label: string; value: number }) {
   )
 }
 
-export function MaritimeModule({ sdrEnabled }: { sdrEnabled: boolean }) {
+export function MaritimeModule({
+  observer,
+  sdrEnabled,
+}: {
+  observer: ObserverLocation
+  sdrEnabled: boolean
+}) {
   const [snapshot, setSnapshot] = useState<VesselsResponse | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [receiverIssue, setReceiverIssue] = useState<ReceiverIssue | null>(null)
@@ -94,6 +104,7 @@ export function MaritimeModule({ sdrEnabled }: { sdrEnabled: boolean }) {
       (vessel.speed_over_ground_knots ?? 0) >= 0.5,
   ).length
   const radarPlot = vesselRadarPlot(vessels, selectedMmsi)
+  const references = useMemo(() => maritimeReferences(observer), [observer])
   const hasPositioned = vessels.some(
     (vessel) => vessel.latitude != null && vessel.longitude != null,
   )
@@ -163,13 +174,14 @@ export function MaritimeModule({ sdrEnabled }: { sdrEnabled: boolean }) {
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_clamp(320px,30vw,400px)]">
         <section
           aria-label="AIS radar scope"
-          className="relative h-[min(52svh,520px)] min-h-[340px] overflow-hidden rounded-xl border border-border bg-[#070d19] lg:h-auto lg:min-h-[420px]"
+          className="relative h-[min(52svh,520px)] min-h-85 overflow-hidden rounded-xl border border-border bg-[#070d19] lg:h-auto lg:min-h-[420px]"
         >
           <RadarCanvas
             plot={radarPlot}
             rangeKm={rangeKm}
-            references={MARITIME_REFERENCES}
-            ariaLabel="AIS radar display showing detected vessels and aids to navigation relative to Coomera"
+            origin={observer}
+            references={references}
+            ariaLabel="AIS radar display showing detected vessels and aids to navigation relative to your receiver location"
           />
 
           <div className="absolute top-3.5 right-3.5 flex items-center gap-2 rounded-lg border border-border bg-card/85 px-3 py-1.5 text-xs shadow-lg backdrop-blur-md max-sm:top-2.5 max-sm:right-2.5 max-sm:py-1 max-sm:pr-2 max-sm:pl-2.5">

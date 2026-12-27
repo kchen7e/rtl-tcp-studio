@@ -21,6 +21,7 @@ import {
   setRadioSettings as updateRadioSettings,
   tuneRadio,
 } from './api'
+import { LocationControl } from './LocationControl'
 import { FlightModule } from './modules/FlightModule'
 import { MaritimeModule } from './modules/MaritimeModule'
 import { RadioModule } from './modules/RadioModule'
@@ -36,6 +37,7 @@ import type {
   ReceiverMode,
   ReceiverStatus,
 } from './types'
+import { useObserverLocation } from './useObserverLocation'
 
 const DEFAULT_RADIO_CONFIG: RadioConfig = {
   frequency_hz: 90_900_000,
@@ -77,6 +79,7 @@ function App() {
   )
   const [switching, setSwitching] = useState(false)
   const [switchError, setSwitchError] = useState<string | null>(null)
+  const observerLocation = useObserverLocation()
 
   useEffect(() => {
     let cancelled = false
@@ -209,6 +212,7 @@ function App() {
 
         <div className="order-2 ml-auto flex max-w-[62vw] flex-none flex-col items-end gap-1 sm:order-none sm:max-w-[52vw]">
           <div className="flex items-center gap-1.5">
+            <LocationControl controller={observerLocation} />
             <Badge
               variant="outline"
               className="max-w-[52vw] truncate border-primary/30 bg-primary/10 font-mono text-primary"
@@ -255,14 +259,17 @@ function App() {
         value="flight"
         className="m-0 flex min-h-0 flex-1 flex-col overflow-hidden"
       >
-        <FlightModule />
+        <FlightModule observer={observerLocation.location} />
       </TabsContent>
 
       <TabsContent
         value="maritime"
         className="m-0 flex min-h-0 flex-1 flex-col overflow-y-auto"
       >
-        <MaritimeModule sdrEnabled={sdrEnabled} />
+        <MaritimeModule
+          observer={observerLocation.location}
+          sdrEnabled={sdrEnabled}
+        />
       </TabsContent>
 
       <TabsContent

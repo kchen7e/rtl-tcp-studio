@@ -1,11 +1,12 @@
 import { useEffect, useRef } from 'react'
-import { type Landmark, toKilometres } from './radar-geometry'
+import {
+  type GeoPoint,
+  type Landmark,
+  toKilometres,
+} from './radar-geometry'
 import { RADAR_BACKGROUND } from './radar-style'
 
-export interface RadarPoint {
-  latitude: number
-  longitude: number
-}
+export type RadarPoint = GeoPoint
 
 export interface RadarView {
   x: number
@@ -35,6 +36,7 @@ export interface RadarPlot<T> {
 interface RadarCanvasProps<T> {
   plot: RadarPlot<T>
   rangeKm: number
+  origin: GeoPoint
   references: Landmark[]
   ariaLabel: string
 }
@@ -42,6 +44,7 @@ interface RadarCanvasProps<T> {
 export function RadarCanvas<T>({
   plot,
   rangeKm,
+  origin,
   references,
   ariaLabel,
 }: RadarCanvasProps<T>) {
@@ -79,7 +82,7 @@ export function RadarCanvas<T>({
         (Math.min(centreX, centreY) - 30) / maximumRangeKm,
       )
       const project = (latitude: number, longitude: number) => {
-        const { deltaX, deltaY } = toKilometres(latitude, longitude)
+        const { deltaX, deltaY } = toKilometres(latitude, longitude, origin)
         return {
           x: centreX + deltaX * pixelsPerKm,
           y: centreY - deltaY * pixelsPerKm,
@@ -157,7 +160,7 @@ export function RadarCanvas<T>({
       resizeObserver.disconnect()
       window.removeEventListener('resize', draw)
     }
-  }, [plot, rangeKm, references])
+  }, [plot, rangeKm, origin, references])
 
   return (
     <canvas

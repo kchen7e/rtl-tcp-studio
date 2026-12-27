@@ -202,7 +202,7 @@ Maritime updates use the `/api/maritime/vessels` snapshot and the
 AIS profile; its info icon includes the centre frequency, sample rate, channel
 frequencies, modulation and gain.
 
-The Maritime tab includes a radar-style plot centred on Coomera with
+The Maritime tab includes a radar-style plot centred on the observer location with
 25/50/100/200 km range selection. Positioned vessels are drawn as
 heading-oriented boat markers with speed/course vectors; aids to navigation use
 diamond markers, stale contacts are dimmed, and the selected contact is
@@ -244,6 +244,34 @@ The frontend renders warning and error issues as a notice in the active module.
 Receiver-changing HTTP requests (status fetch, tune, modulation, settings and
 profile activation) time out after 15 seconds, so a failed request clears the
 `Switching…` state and shows an error instead of waiting indefinitely.
+
+## Location
+
+The radar centre, the **You** marker and aircraft distances use the browser's
+observer position rather than a fixed Coomera location. Fixed geographic
+references such as Brisbane and Surfers Paradise remain at their absolute
+coordinates. The header location control shows the current position source and
+opens the location settings popover.
+
+- **Use my location** requests browser geolocation and follows it with
+  `watchPosition()` while the page remains open. Each fix updates the radar
+  origin and aircraft distances immediately. Changing the display position does
+  not retune the SDR.
+- **Manual coordinates** override live tracking. Latitude must be between -90
+  and 90 degrees and longitude between -180 and 180 degrees.
+- The last manual or live position is saved in browser `localStorage`. After a
+  reload, a saved live position is labelled **Last known** and watching does
+  not resume until **Use my location** is selected again.
+- **Stop following** ends live updates but keeps the last known coordinates.
+  **Reset** restores the Coomera fallback.
+- The location is kept in the browser and is not sent to the backend.
+
+Browser geolocation needs permission and a secure context. `http://127.0.0.1`
+and `localhost` qualify; accessing the UI from another device over plain LAN
+HTTP normally does not, so that setup needs HTTPS. Fix accuracy depends on the
+device and browser: phone GNSS outdoors is typically metre-scale, while laptop
+Wi-Fi positioning can be off by hundreds of metres. Use the receiver and antenna
+location when it differs from the device viewing the UI.
 
 ## Tracking types and protocol registry
 
@@ -465,7 +493,7 @@ src/catalogue/        Frequency catalogue feature
 frontend/src/         React modules and shared browser UI
 frontend/src/modules/ Flight, Maritime, Radio and Spectrum modules (Frequency directory is inside Radio)
 frontend/src/RadarCanvas.tsx  Shared canvas mechanics and the RadarPlot contract
-frontend/src/radar-geometry.ts  Home position, local projection and geographic references
+frontend/src/radar-geometry.ts  Observer fallback, local projection and geographic references
 frontend/src/flight-radar.ts  Aircraft plot mapping and drawing
 frontend/src/maritime-radar.ts Vessel/aid plot mapping, markers and course vectors
 frontend/src/radar-style.ts  Shared radar colours, selection ring and label drawing

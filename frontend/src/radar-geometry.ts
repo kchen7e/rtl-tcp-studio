@@ -1,7 +1,16 @@
-export const HOME = {
+import type { ObserverLocation } from './types'
+
+export const DEFAULT_OBSERVER_LOCATION: ObserverLocation = {
   latitude: -27.86,
   longitude: 153.31,
-} as const
+  accuracyMetres: null,
+  source: 'default',
+}
+
+export interface GeoPoint {
+  latitude: number
+  longitude: number
+}
 
 export interface Landmark {
   name: string
@@ -10,13 +19,7 @@ export interface Landmark {
   colour: string
 }
 
-export const LANDMARKS: Landmark[] = [
-  {
-    name: 'Coomera (You)',
-    latitude: HOME.latitude,
-    longitude: HOME.longitude,
-    colour: '#38bdf8',
-  },
+const FLIGHT_REFERENCES: Landmark[] = [
   {
     name: 'Brisbane Airport (BNE)',
     latitude: -27.3842,
@@ -43,13 +46,7 @@ export const LANDMARKS: Landmark[] = [
   },
 ]
 
-export const MARITIME_REFERENCES: Landmark[] = [
-  {
-    name: 'Coomera (You)',
-    latitude: HOME.latitude,
-    longitude: HOME.longitude,
-    colour: '#38bdf8',
-  },
+const MARITIME_REFERENCES: Landmark[] = [
   {
     name: 'Brisbane CBD',
     latitude: -27.4705,
@@ -64,10 +61,33 @@ export const MARITIME_REFERENCES: Landmark[] = [
   },
 ]
 
-export function toKilometres(latitude: number, longitude: number) {
-  const deltaY = (latitude - HOME.latitude) * 111.32
+function observerReference(observer: ObserverLocation): Landmark {
+  return {
+    name: 'You',
+    latitude: observer.latitude,
+    longitude: observer.longitude,
+    colour: '#38bdf8',
+  }
+}
+
+export function flightReferences(observer: ObserverLocation): Landmark[] {
+  return [observerReference(observer), ...FLIGHT_REFERENCES]
+}
+
+export function maritimeReferences(observer: ObserverLocation): Landmark[] {
+  return [observerReference(observer), ...MARITIME_REFERENCES]
+}
+
+export function toKilometres(
+  latitude: number,
+  longitude: number,
+  origin: GeoPoint,
+) {
+  const deltaY = (latitude - origin.latitude) * 111.32
   const deltaX =
-    (longitude - HOME.longitude) * 111.32 * Math.cos((HOME.latitude * Math.PI) / 180)
+    (longitude - origin.longitude) *
+    111.32 *
+    Math.cos((origin.latitude * Math.PI) / 180)
 
   return {
     deltaX,
