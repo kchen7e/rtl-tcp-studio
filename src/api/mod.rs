@@ -20,10 +20,9 @@ use tokio::sync::{broadcast, watch};
 
 use crate::{
     catalogue::{CatalogueQuery, CatalogueRefreshReport, CatalogueResponse, CatalogueState},
-    model::PlanesResponse,
+    flight::{model::PlanesResponse, tracking},
     radio::{Modulation, RadioConfig, RadioSettings, RadioState, validate_radio_config},
-    receiver::{ReceiverController, ReceiverStatus},
-    tracking,
+    tuner::{ReceiverController, ReceiverStatus},
 };
 
 type ApiError = (StatusCode, Json<Value>);
@@ -255,7 +254,7 @@ mod tests {
     use http_body_util::BodyExt;
     use tower::ServiceExt;
 
-    use crate::{catalogue::CatalogueState, radar::RadarState, radio::Modulation};
+    use crate::{catalogue::CatalogueState, flight::tracker::RadarState, radio::Modulation};
 
     use super::*;
 

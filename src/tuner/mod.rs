@@ -4,13 +4,15 @@ use serde::Serialize;
 use tokio::sync::watch;
 
 use crate::{
-    radar::RadarState,
+    flight::{
+        tracker::RadarState,
+        tracking::{self, TrackingType},
+        worker,
+    },
     radio::{
         Modulation, RadioConfig, RadioSettings, RadioState, RadioWorkerGuard,
         validate_radio_config, validate_radio_settings,
     },
-    sdr,
-    tracking::{self, TrackingType},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -31,7 +33,7 @@ pub struct ReceiverStatus {
 
 struct ControllerInner {
     mode: ReceiverMode,
-    radar_worker: Option<sdr::WorkerGuard>,
+    radar_worker: Option<worker::WorkerGuard>,
     radio_worker: Option<RadioWorkerGuard>,
 }
 
@@ -55,7 +57,7 @@ impl ReceiverController {
         let tracking_type = tracking::default_tracking_type();
         let (shutdown, _) = watch::channel(false);
         let radar_worker =
-            sdr_enabled.then(|| sdr::WorkerGuard::start(radar.clone(), tracking_type));
+            sdr_enabled.then(|| worker::WorkerGuard::start(radar.clone(), tracking_type));
         let inner = ControllerInner {
             mode: ReceiverMode::Radar,
             radar_worker,
@@ -202,7 +204,7 @@ impl ReceiverController {
             if let Some(worker) = inner.radio_worker.take() {
                 worker.stop();
             }
-            inner.radar_worker = Some(sdr::WorkerGuard::start(
+            inner.radar_worker = Some(worker::WorkerGuard::start(
                 self.radar.clone(),
                 self.tracking_type,
             ));

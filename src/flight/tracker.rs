@@ -5,8 +5,8 @@ use std::{
 };
 
 use crate::{
-    decoder::DecodedAdsb,
-    model::{
+    flight::decoder::DecodedAdsb,
+    flight::model::{
         ACTIVE_SECONDS, IDENTITY_CACHE_SECONDS, MIN_VISIBLE_MESSAGES, POSITION_RADIUS_DEGREES,
         POSITION_TRAIL_EPSILON, Plane, PlanesResponse, REFERENCE_LAT, REFERENCE_LON, StoredPlane,
         VISIBLE_SECONDS,

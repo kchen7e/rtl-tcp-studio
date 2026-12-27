@@ -2,13 +2,9 @@
 
 mod api;
 mod catalogue;
-mod decoder;
-mod model;
-mod radar;
+mod flight;
 mod radio;
-mod receiver;
-mod sdr;
-mod tracking;
+mod tuner;
 
 use std::{env, net::SocketAddr, path::PathBuf};
 
@@ -16,9 +12,9 @@ use tower_http::services::ServeDir;
 
 use crate::{
     catalogue::CatalogueState,
-    radar::RadarState,
+    flight::tracker::RadarState,
     radio::{RadioConfig, RadioState},
-    receiver::ReceiverController,
+    tuner::ReceiverController,
 };
 
 #[tokio::main]

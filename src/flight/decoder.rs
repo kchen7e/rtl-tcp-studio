@@ -8,7 +8,7 @@ use rs1090::decode::{
     crc::modes_checksum,
 };
 
-use crate::model::{REFERENCE_LAT, REFERENCE_LON};
+use crate::flight::model::{REFERENCE_LAT, REFERENCE_LON};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DecodedAdsb {

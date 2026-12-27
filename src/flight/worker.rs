@@ -10,8 +10,8 @@ use std::{
     time::Duration,
 };
 
-use crate::{
-    radar::RadarState,
+use crate::flight::{
+    tracker::RadarState,
     tracking::{self, Signal, TrackingType},
 };
 
@@ -191,7 +191,7 @@ fn receive_samples(
             sample_rate_hz,
         };
         let messages = tracking::decode_signal(protocol, &signal);
-        let now = crate::radar::unix_seconds();
+        let now = crate::flight::tracker::unix_seconds();
         for message in messages {
             radar.record(message, now);
         }

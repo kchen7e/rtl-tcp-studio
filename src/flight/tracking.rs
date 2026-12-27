@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-use crate::decoder::{DecodedAdsb, decode_adsb_frame, decode_mode_s_frame};
+use crate::flight::decoder::{DecodedAdsb, decode_adsb_frame, decode_mode_s_frame};
 
 const ADSB_SAMPLE_RATE_HZ: u32 = 2_000_000;
 const PREAMBLE_SAMPLES: usize = 16;
