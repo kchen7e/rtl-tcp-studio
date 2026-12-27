@@ -11,10 +11,14 @@ use crate::{
         tracking::{self, TrackingType},
         worker,
     },
-    hardware::rtl_tcp::RtlTcpSupervisor,
-    maritime::{tracker::VesselTracker, worker as maritime_worker},
+    hardware::rtl_tcp::{RtlTcpSession, SampleStream},
+    maritime::{
+        model::{AIS_CENTRE_FREQUENCY_HZ, AIS_SAMPLE_RATE_HZ},
+        tracker::VesselTracker,
+        worker as maritime_worker,
+    },
     radio::{
-        Modulation, RadioConfig, RadioSettings, RadioState, RadioWorkerGuard,
+        Modulation, RADIO_SAMPLE_RATE, RadioConfig, RadioSettings, RadioState, RadioWorkerGuard,
         validate_radio_config, validate_radio_settings,
     },
 };
@@ -49,10 +53,53 @@ pub struct TunerController {
     flight: FlightTracker,
     maritime: VesselTracker,
     radio: RadioState,
-    rtl_supervisor: RtlTcpSupervisor,
+    rtl_session: RtlTcpSession,
     sdr_enabled: bool,
     tracking_type: &'static TrackingType,
     shutdown: watch::Sender<bool>,
+}
+
+fn stop_active_worker(inner: &mut ControllerInner) {
+    if let Some(worker) = inner.flight_worker.take() {
+        worker.stop();
+    }
+    if let Some(worker) = inner.maritime_worker.take() {
+        worker.stop();
+    }
+    if let Some(worker) = inner.radio_worker.take() {
+        worker.stop();
+    }
+}
+
+fn tracking_tuning(
+    tracking_type: &'static TrackingType,
+) -> Result<(u32, Option<u16>, u32), String> {
+    let sample_rate_hz = tracking_type
+        .sample_rate_hz
+        .ok_or_else(|| format!("{} has no sample rate configured", tracking_type.name))?;
+    let frequency_hz = tracking_type
+        .frequency_hz
+        .ok_or_else(|| format!("{} has no frequency configured", tracking_type.name))?;
+    let frequency_hz = u32::try_from(frequency_hz)
+        .map_err(|_| format!("{} frequency is out of range", tracking_type.name))?;
+
+    Ok((
+        sample_rate_hz,
+        tracking_type.manual_gain_tenths_db,
+        frequency_hz,
+    ))
+}
+
+fn subscribe_tuning(
+    session: &RtlTcpSession,
+    sample_rate_hz: u32,
+    gain_tenths_db: Option<u16>,
+    frequency_hz: u32,
+) -> Result<SampleStream, String> {
+    session.ensure_started()?;
+    session.unsubscribe();
+    session.configure(sample_rate_hz, gain_tenths_db, frequency_hz)?;
+    session.subscribe()
 }
 
 impl TunerController {
@@ -65,10 +112,24 @@ impl TunerController {
         let tracking_type = tracking::default_tracking_type();
         let (shutdown, _) = watch::channel(false);
         let maritime = VesselTracker::new();
-        let rtl_supervisor = RtlTcpSupervisor::new();
-        let flight_worker = sdr_enabled.then(|| {
-            worker::WorkerGuard::start(radar.clone(), tracking_type, rtl_supervisor.clone())
-        });
+        let rtl_session = RtlTcpSession::new();
+        let flight_worker = if sdr_enabled {
+            match tracking_tuning(tracking_type).and_then(|(sample_rate, gain, frequency)| {
+                subscribe_tuning(&rtl_session, sample_rate, gain, frequency)
+            }) {
+                Ok(samples) => Some(worker::WorkerGuard::start(
+                    radar.clone(),
+                    tracking_type,
+                    samples,
+                )),
+                Err(error) => {
+                    eprintln!("SDR worker stopped: {error}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
         let inner = ControllerInner {
             mode: TunerMode::Radar,
             flight_worker,
@@ -85,7 +146,7 @@ impl TunerController {
             flight: radar,
             maritime,
             radio,
-            rtl_supervisor,
+            rtl_session,
             sdr_enabled,
             tracking_type,
             shutdown,
@@ -138,7 +199,6 @@ impl TunerController {
 
         let mut inner = self.lock_inner();
         let previous_modulation = self.radio.config().modulation;
-        self.radio.set_config(config);
         let mut settings = self.radio.settings();
         if config.modulation != previous_modulation {
             settings.bandwidth_hz = None;
@@ -147,6 +207,12 @@ impl TunerController {
             settings.noise_suppression = false;
         }
         validate_radio_settings(&settings, config.modulation)?;
+
+        if inner.mode != TunerMode::Radio && self.sdr_enabled {
+            self.rtl_session.ensure_started()?;
+        }
+
+        self.radio.set_config(config);
         self.radio.set_settings(settings);
 
         if inner.mode == TunerMode::Radio {
@@ -157,20 +223,19 @@ impl TunerController {
         }
 
         if self.sdr_enabled {
-            if let Some(worker) = inner.flight_worker.take() {
-                worker.stop();
-            }
-            if let Some(worker) = inner.maritime_worker.take() {
-                worker.stop();
-            }
-            if let Some(worker) = inner.radio_worker.take() {
-                worker.stop();
-            }
+            stop_active_worker(&mut inner);
+            let samples = subscribe_tuning(
+                &self.rtl_session,
+                RADIO_SAMPLE_RATE,
+                settings.gain_tenths_db,
+                config.frequency_hz as u32,
+            )?;
             inner.radio_worker = Some(RadioWorkerGuard::start(
                 self.radio.clone(),
                 config,
                 settings,
-                self.rtl_supervisor.clone(),
+                samples,
+                self.rtl_session.clone(),
             ));
         }
         inner.mode = TunerMode::Radio;
@@ -225,20 +290,15 @@ impl TunerController {
             return Ok(self.status_for(TunerMode::Radar));
         }
 
+        let (sample_rate, gain, frequency) = tracking_tuning(self.tracking_type)?;
         if self.sdr_enabled {
-            if let Some(worker) = inner.radio_worker.take() {
-                worker.stop();
-            }
-            if let Some(worker) = inner.maritime_worker.take() {
-                worker.stop();
-            }
-            if let Some(worker) = inner.flight_worker.take() {
-                worker.stop();
-            }
+            self.rtl_session.ensure_started()?;
+            stop_active_worker(&mut inner);
+            let samples = subscribe_tuning(&self.rtl_session, sample_rate, gain, frequency)?;
             inner.flight_worker = Some(worker::WorkerGuard::start(
                 self.flight.clone(),
                 self.tracking_type,
-                self.rtl_supervisor.clone(),
+                samples,
             ));
         }
         inner.mode = TunerMode::Radar;
@@ -253,18 +313,17 @@ impl TunerController {
         }
 
         if self.sdr_enabled {
-            if let Some(worker) = inner.radio_worker.take() {
-                worker.stop();
-            }
-            if let Some(worker) = inner.flight_worker.take() {
-                worker.stop();
-            }
-            if let Some(worker) = inner.maritime_worker.take() {
-                worker.stop();
-            }
+            self.rtl_session.ensure_started()?;
+            stop_active_worker(&mut inner);
+            let samples = subscribe_tuning(
+                &self.rtl_session,
+                AIS_SAMPLE_RATE_HZ,
+                None,
+                AIS_CENTRE_FREQUENCY_HZ as u32,
+            )?;
             inner.maritime_worker = Some(maritime_worker::WorkerGuard::start(
                 self.maritime.clone(),
-                self.rtl_supervisor.clone(),
+                samples,
             ));
         }
         inner.mode = TunerMode::Maritime;
@@ -285,6 +344,6 @@ impl TunerController {
         drop(flight_worker);
         drop(maritime_worker);
         drop(radio_worker);
-        self.rtl_supervisor.stop();
+        self.rtl_session.stop();
     }
 }

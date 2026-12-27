@@ -41,13 +41,15 @@ cargo run --release
 Open <http://127.0.0.1:8000>. Vite has already emitted `frontend/dist`; Axum
 serves those files directly, so no Node process is needed at runtime.
 
-The backend owns one `rtl_tcp` process. It starts it when the first SDR worker
-needs the hardware, waits for its TCP listener to become ready, keeps the same
-process alive across Flight, Maritime and Radio profile switches, and stops it
-on shutdown. Workers only connect over localhost TCP and retune the shared
-process; switching profiles does not kill or respawn `rtl_tcp`. If port 1234 or
-the dongle is already in use, the worker reports a startup failure rather than
-killing an unrelated process.
+The backend owns one `rtl_tcp` process and one persistent TCP connection to it.
+It starts both when SDR hardware is first needed, waits for the real TCP
+handshake, keeps the connection alive across Flight, Maritime and Radio profile
+switches, and stops them on shutdown. A reader thread continuously receives IQ
+samples, while the tuner sends tuning commands over the same full-duplex TCP
+connection and routes samples to the active worker. Switching profiles changes
+the tuning and active worker; it does not open or close the TCP connection, or
+kill and respawn `rtl_tcp`. If the configured port or dongle is already in use,
+the worker reports a startup failure rather than killing an unrelated process.
 
 Flight mode requests 2.0 MSPS (megasamples per second) at 1,090 MHz with manual
 gain set to 49.6 dB. Maritime mode requests 2.4 MSPS centred at 162.000 MHz with
@@ -372,7 +374,7 @@ pnpm run build
 src/main.rs           Environment loading, wiring, listener and graceful shutdown
 src/api/              HTTP/SSE/WebSocket handlers only (flight, maritime, radio, catalogue, tuner, tracking)
 src/tuner/            The single-tuner coordinator: mode switching, workers, shutdown signal
-src/hardware/         Shared rtl_tcp process ownership, connection and tuning commands
+src/hardware/         App-owned rtl_tcp process, persistent TCP session, sample fan-out and tuning commands
 src/flight/           ADS-B/Mode S decoding, ICAO tracking, expiry and the flight worker
   model.rs            Aircraft state, snapshot DTOs and expiry constants
   tracker.rs          ICAO grouping, identity cache, pruning and stale marking
@@ -420,6 +422,10 @@ Main workflows:
 - **Radar drawing:** `RadarCanvas` owns projection, range rings, references,
   culling and canvas mechanics; `flight-radar` and `maritime-radar` inject
   `RadarPlot` data and drawing callbacks.
+- **Hardware bridge:** `tuner::TunerController` configures the shared
+  `hardware::rtl_tcp::RtlTcpSession` and subscribes the active worker to its
+  sample stream; the session keeps the process and TCP connection open for the
+  whole backend lifetime.
 - **Tune:** API handler → `tuner::TunerController` → `radio::worker` →
   `hardware::rtl_tcp`.
 - **Catalogue:** API handler → `catalogue::CatalogueState` → `catalogue::store`

@@ -1,8 +1,7 @@
 use std::{
     io::Read,
-    net::{Shutdown, TcpStream},
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
@@ -11,10 +10,9 @@ use std::{
 use num_complex::Complex;
 
 use crate::{
-    hardware::rtl_tcp,
+    hardware::rtl_tcp::{SampleReader, SampleStream},
     maritime::{
         decoder::AisDecoder,
-        model::{AIS_CENTRE_FREQUENCY_HZ, AIS_SAMPLE_RATE_HZ},
         tracker::{VesselTracker, unix_seconds},
     },
 };
@@ -24,22 +22,19 @@ const SAMPLE_COUNT: usize = READ_CHUNK_BYTES / 2;
 
 pub struct WorkerGuard {
     stop: Arc<AtomicBool>,
-    connection: Arc<Mutex<Option<TcpStream>>>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl WorkerGuard {
-    pub fn start(tracker: VesselTracker, rtl_supervisor: rtl_tcp::RtlTcpSupervisor) -> Self {
+    pub fn start(tracker: VesselTracker, samples: SampleStream) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
-        let connection = Arc::new(Mutex::new(None));
 
         let thread_stop = Arc::clone(&stop);
-        let thread_connection = Arc::clone(&connection);
         let thread = thread::Builder::new()
             .name("maritime-worker".to_owned())
             .spawn(move || {
-                if let Err(error) =
-                    run_maritime_worker(&tracker, &thread_stop, &thread_connection, &rtl_supervisor)
+                let reader = samples.into_reader(Arc::clone(&thread_stop));
+                if let Err(error) = run_maritime_worker(&tracker, &thread_stop, reader)
                     && !thread_stop.load(Ordering::Relaxed)
                 {
                     eprintln!("Maritime worker stopped: {error}");
@@ -49,19 +44,12 @@ impl WorkerGuard {
 
         Self {
             stop,
-            connection,
             thread: Some(thread),
         }
     }
 
     fn shutdown_worker(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-
-        if let Ok(mut connection) = self.connection.lock()
-            && let Some(stream) = connection.take()
-        {
-            let _ = stream.shutdown(Shutdown::Both);
-        }
 
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
@@ -82,39 +70,11 @@ impl Drop for WorkerGuard {
 fn run_maritime_worker(
     tracker: &VesselTracker,
     stop: &AtomicBool,
-    connection: &Mutex<Option<TcpStream>>,
-    rtl_supervisor: &rtl_tcp::RtlTcpSupervisor,
+    mut samples: SampleReader,
 ) -> Result<(), String> {
     if stop.load(Ordering::Relaxed) {
         return Ok(());
     }
-    receive_samples(tracker, stop, connection, rtl_supervisor)
-}
-
-fn receive_samples(
-    tracker: &VesselTracker,
-    stop: &AtomicBool,
-    connection: &Mutex<Option<TcpStream>>,
-    rtl_supervisor: &rtl_tcp::RtlTcpSupervisor,
-) -> Result<(), String> {
-    let mut stream = rtl_supervisor.connect()?;
-    if stop.load(Ordering::Relaxed) {
-        return Ok(());
-    }
-    rtl_tcp::set_sample_rate(&mut stream, AIS_SAMPLE_RATE_HZ)?;
-    rtl_tcp::set_tuner_gain(&mut stream, None)?;
-    rtl_tcp::set_frequency(&mut stream, AIS_CENTRE_FREQUENCY_HZ as u32)?;
-
-    if stop.load(Ordering::Relaxed) {
-        return Ok(());
-    }
-
-    let shared_stream = stream
-        .try_clone()
-        .map_err(|error| format!("could not clone the rtl_tcp stream: {error}"))?;
-    *connection
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(shared_stream);
 
     let mut decoder = AisDecoder::new()?;
     println!("⚓ Maritime AIS receiver active at 162.000 MHz (channels A and B)");
@@ -127,7 +87,7 @@ fn receive_samples(
             break;
         }
 
-        stream
+        samples
             .read_exact(&mut raw)
             .map_err(|error| format!("could not read IQ samples: {error}"))?;
 

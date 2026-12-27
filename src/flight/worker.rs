@@ -1,25 +1,25 @@
 use std::{
     io::Read,
-    net::{Shutdown, TcpStream},
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
 };
 
-use crate::flight::{
-    tracker::FlightTracker,
-    tracking::{self, Signal, TrackingType},
+use crate::{
+    flight::{
+        tracker::FlightTracker,
+        tracking::{self, Signal, TrackingType},
+    },
+    hardware::rtl_tcp::{SampleReader, SampleStream},
 };
-use crate::hardware::rtl_tcp;
 
 const READ_CHUNK_BYTES: usize = 262_144;
 const SAMPLE_COUNT: usize = READ_CHUNK_BYTES / 2;
 
 pub struct WorkerGuard {
     stop: Arc<AtomicBool>,
-    connection: Arc<Mutex<Option<TcpStream>>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -27,23 +27,17 @@ impl WorkerGuard {
     pub fn start(
         radar: FlightTracker,
         tracking_type: &'static TrackingType,
-        rtl_supervisor: rtl_tcp::RtlTcpSupervisor,
+        samples: SampleStream,
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
-        let connection = Arc::new(Mutex::new(None));
 
         let thread_stop = Arc::clone(&stop);
-        let thread_connection = Arc::clone(&connection);
         let thread = thread::Builder::new()
             .name("sdr-worker".to_owned())
             .spawn(move || {
-                if let Err(error) = run_sdr(
-                    &radar,
-                    &thread_stop,
-                    &thread_connection,
-                    tracking_type,
-                    &rtl_supervisor,
-                ) && !thread_stop.load(Ordering::Relaxed)
+                let reader = samples.into_reader(Arc::clone(&thread_stop));
+                if let Err(error) = run_sdr(&radar, &thread_stop, tracking_type, reader)
+                    && !thread_stop.load(Ordering::Relaxed)
                 {
                     eprintln!("SDR worker stopped: {error}");
                 }
@@ -52,19 +46,12 @@ impl WorkerGuard {
 
         Self {
             stop,
-            connection,
             thread: Some(thread),
         }
     }
 
     fn shutdown_worker(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-
-        if let Ok(mut connection) = self.connection.lock()
-            && let Some(stream) = connection.take()
-        {
-            let _ = stream.shutdown(Shutdown::Both);
-        }
 
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
@@ -85,23 +72,12 @@ impl Drop for WorkerGuard {
 fn run_sdr(
     radar: &FlightTracker,
     stop: &AtomicBool,
-    connection: &Mutex<Option<TcpStream>>,
     tracking_type: &'static TrackingType,
-    rtl_supervisor: &rtl_tcp::RtlTcpSupervisor,
+    mut samples: SampleReader,
 ) -> Result<(), String> {
     if stop.load(Ordering::Relaxed) {
         return Ok(());
     }
-    receive_samples(radar, stop, connection, tracking_type, rtl_supervisor)
-}
-
-fn receive_samples(
-    radar: &FlightTracker,
-    stop: &AtomicBool,
-    connection: &Mutex<Option<TcpStream>>,
-    tracking_type: &'static TrackingType,
-    rtl_supervisor: &rtl_tcp::RtlTcpSupervisor,
-) -> Result<(), String> {
     let sample_rate_hz = tracking_type
         .sample_rate_hz
         .ok_or_else(|| format!("{} has no sample rate configured", tracking_type.name))?;
@@ -111,25 +87,6 @@ fn receive_samples(
     let protocol = tracking_type
         .protocol()
         .ok_or_else(|| format!("{} is not available", tracking_type.name))?;
-
-    let mut stream = rtl_supervisor.connect()?;
-    if stop.load(Ordering::Relaxed) {
-        return Ok(());
-    }
-    rtl_tcp::set_sample_rate(&mut stream, sample_rate_hz)?;
-    rtl_tcp::set_tuner_gain(&mut stream, tracking_type.manual_gain_tenths_db)?;
-    rtl_tcp::set_frequency(&mut stream, frequency_hz as u32)?;
-
-    if stop.load(Ordering::Relaxed) {
-        return Ok(());
-    }
-
-    let shared_stream = stream
-        .try_clone()
-        .map_err(|error| format!("could not clone the rtl_tcp stream: {error}"))?;
-    *connection
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(shared_stream);
 
     println!(
         "📡 {} receiver active at {:.3} MHz -> http://127.0.0.1:8000",
@@ -145,7 +102,7 @@ fn receive_samples(
             break;
         }
 
-        stream
+        samples
             .read_exact(&mut raw)
             .map_err(|error| format!("could not read IQ samples: {error}"))?;
 

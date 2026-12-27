@@ -1,9 +1,13 @@
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
-    net::{SocketAddr, TcpStream},
+    net::{Shutdown, SocketAddr, TcpStream},
     process::{Child, ChildStderr, Command, Stdio},
-    sync::{Arc, Mutex, MutexGuard},
-    thread,
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
+    },
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
@@ -16,6 +20,11 @@ const RTL_TCP_CONNECT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const RTL_TCP_START_ATTEMPTS: usize = 2;
 const RTL_TCP_RETRY_DELAY: Duration = Duration::from_millis(400);
 
+const SAMPLE_CHUNK_BYTES: usize = 131_072;
+const SAMPLE_QUEUE_CHUNKS: usize = 8;
+const RETUNE_DISCARD_CHUNKS: usize = 8;
+const SAMPLE_READ_POLL_INTERVAL: Duration = Duration::from_millis(100);
+
 fn default_rtl_tcp_address() -> SocketAddr {
     DEFAULT_RTL_TCP_ADDRESS
         .parse()
@@ -27,8 +36,7 @@ fn relay_stderr(stderr: ChildStderr) {
         let Ok(line) = line else {
             break;
         };
-        // rtl_tcp reuses its signal handler for normal client disconnects, so
-        // this line is emitted every time a worker switches profile.
+        // rtl_tcp reuses its signal handler for normal client disconnects.
         if line.trim() == "Signal caught, exiting!" {
             continue;
         }
@@ -55,25 +63,19 @@ fn spawn_rtl_tcp(address: SocketAddr) -> io::Result<Child> {
     Ok(child)
 }
 
-/// Persistently owns an `rtl_tcp` process for the whole application.
+/// Owns the one `rtl_tcp` process for the lifetime of the backend.
 struct RtlTcpProcess {
     child: Child,
-    pending_stream: Option<TcpStream>,
 }
 
 impl RtlTcpProcess {
-    fn start(address: SocketAddr) -> io::Result<Self> {
+    fn start(address: SocketAddr) -> io::Result<(Self, TcpStream)> {
         let mut last_error = None;
 
         for attempt in 0..RTL_TCP_START_ATTEMPTS {
             let mut child = spawn_rtl_tcp(address)?;
             match connect_while_running(&mut child, address, RTL_TCP_CONNECT_TIMEOUT) {
-                Ok(stream) => {
-                    return Ok(Self {
-                        child,
-                        pending_stream: Some(stream),
-                    });
-                }
+                Ok(stream) => return Ok((Self { child }, stream)),
                 Err(error) => {
                     let _ = child.kill();
                     let _ = child.wait();
@@ -86,10 +88,6 @@ impl RtlTcpProcess {
         }
 
         Err(last_error.unwrap_or_else(|| io::Error::other("could not start rtl_tcp")))
-    }
-
-    fn take_stream(&mut self) -> Option<TcpStream> {
-        self.pending_stream.take()
     }
 }
 
@@ -108,28 +106,6 @@ fn connect_once(address: SocketAddr) -> io::Result<TcpStream> {
     stream.read_exact(&mut header)?;
     stream.set_read_timeout(None)?;
     Ok(stream)
-}
-
-fn connect_with_retry(address: SocketAddr, timeout: Duration) -> io::Result<TcpStream> {
-    let deadline = Instant::now() + timeout;
-
-    loop {
-        match connect_once(address) {
-            Ok(stream) => return Ok(stream),
-            Err(error) => {
-                if Instant::now() >= deadline {
-                    return Err(io::Error::new(
-                        error.kind(),
-                        format!(
-                            "could not open the rtl_tcp stream within {} seconds: {error}",
-                            timeout.as_secs()
-                        ),
-                    ));
-                }
-                thread::sleep(RTL_TCP_CONNECT_POLL_INTERVAL);
-            }
-        }
-    }
 }
 
 fn connect_while_running(
@@ -164,15 +140,180 @@ fn connect_while_running(
     }
 }
 
-/// Keeps one `rtl_tcp` process alive across Flight, Maritime and Radio workers.
-/// Each active worker connects to it and sends tuning commands over TCP.
+/// A receiver of raw IQ chunks for one active worker. The underlying TCP
+/// connection belongs to `RtlTcpSession` and survives worker replacement.
+pub struct SampleStream {
+    receiver: Receiver<Vec<u8>>,
+}
+
+impl SampleStream {
+    pub fn into_reader(self, stop: Arc<AtomicBool>) -> SampleReader {
+        SampleReader {
+            receiver: self.receiver,
+            stop,
+            buffered: Vec::new(),
+            offset: 0,
+        }
+    }
+}
+
+pub struct SampleReader {
+    receiver: Receiver<Vec<u8>>,
+    stop: Arc<AtomicBool>,
+    buffered: Vec<u8>,
+    offset: usize,
+}
+
+impl Read for SampleReader {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if out.is_empty() {
+            return Ok(0);
+        }
+
+        loop {
+            if self.offset < self.buffered.len() {
+                let count = out
+                    .len()
+                    .min(self.buffered.len().saturating_sub(self.offset));
+                out[..count].copy_from_slice(&self.buffered[self.offset..self.offset + count]);
+                self.offset += count;
+                if self.offset == self.buffered.len() {
+                    self.buffered.clear();
+                    self.offset = 0;
+                }
+                return Ok(count);
+            }
+
+            if self.stop.load(Ordering::Relaxed) {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "sample reader stopped",
+                ));
+            }
+
+            match self.receiver.recv_timeout(SAMPLE_READ_POLL_INTERVAL) {
+                Ok(chunk) => {
+                    self.buffered = chunk;
+                    self.offset = 0;
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return Ok(0),
+            }
+        }
+    }
+}
+
+struct RunningSession {
+    process: RtlTcpProcess,
+    writer: Arc<Mutex<TcpStream>>,
+    shutdown_stream: TcpStream,
+    reader_thread: Option<JoinHandle<()>>,
+    subscription: Arc<Mutex<Option<SyncSender<Vec<u8>>>>>,
+    discard_remaining: Arc<AtomicUsize>,
+    reader_alive: Arc<AtomicBool>,
+    closing: Arc<AtomicBool>,
+}
+
+impl RunningSession {
+    fn shutdown(&mut self) {
+        self.closing.store(true, Ordering::Relaxed);
+        let _ = self.shutdown_stream.shutdown(Shutdown::Both);
+        if let Some(handle) = self.reader_thread.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for RunningSession {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+fn sample_reader_loop(
+    mut stream: TcpStream,
+    subscription: Arc<Mutex<Option<SyncSender<Vec<u8>>>>>,
+    discard_remaining: Arc<AtomicUsize>,
+    reader_alive: Arc<AtomicBool>,
+    closing: Arc<AtomicBool>,
+) {
+    loop {
+        let mut chunk = vec![0_u8; SAMPLE_CHUNK_BYTES];
+        if let Err(error) = stream.read_exact(&mut chunk) {
+            reader_alive.store(false, Ordering::Release);
+            let mut subscription = subscription
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *subscription = None;
+            if !closing.load(Ordering::Relaxed) {
+                eprintln!("rtl_tcp sample stream stopped: {error}");
+            }
+            return;
+        }
+
+        let remaining = discard_remaining.load(Ordering::Acquire);
+        if remaining > 0 {
+            let _ = discard_remaining.compare_exchange(
+                remaining,
+                remaining - 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
+            continue;
+        }
+
+        let sender = {
+            let subscription = subscription
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            subscription.clone()
+        };
+        if let Some(sender) = sender {
+            let _ = sender.try_send(chunk);
+        }
+    }
+}
+
+fn write_command(stream: &mut TcpStream, command: u8, value: u32) -> io::Result<()> {
+    let mut packet = [0_u8; 5];
+    packet[0] = command;
+    packet[1..].copy_from_slice(&value.to_be_bytes());
+    stream.write_all(&packet)
+}
+
+fn write_sample_rate(stream: &mut TcpStream, sample_rate_hz: u32) -> Result<(), String> {
+    write_command(stream, 0x02, sample_rate_hz)
+        .map_err(|error| format!("could not set the sample rate: {error}"))
+}
+
+fn write_frequency(stream: &mut TcpStream, frequency_hz: u32) -> Result<(), String> {
+    write_command(stream, 0x01, frequency_hz)
+        .map_err(|error| format!("could not set the frequency: {error}"))
+}
+
+fn write_tuner_gain(stream: &mut TcpStream, gain_tenths_db: Option<u16>) -> Result<(), String> {
+    if let Some(gain) = gain_tenths_db {
+        write_command(stream, 0x03, 1)
+            .map_err(|error| format!("could not select manual gain: {error}"))?;
+        write_command(stream, 0x04, u32::from(gain))
+            .map_err(|error| format!("could not set the tuner gain: {error}"))?;
+    } else {
+        write_command(stream, 0x03, 0)
+            .map_err(|error| format!("could not select automatic gain: {error}"))?;
+    }
+    Ok(())
+}
+
+/// One application-owned TCP connection to `rtl_tcp`, created once when SDR
+/// hardware is first needed. Profile switches only retune this session and
+/// hand a new sample subscription to the active worker.
 #[derive(Clone)]
-pub struct RtlTcpSupervisor {
-    process: Arc<Mutex<Option<RtlTcpProcess>>>,
+pub struct RtlTcpSession {
+    state: Arc<Mutex<Option<RunningSession>>>,
     address: SocketAddr,
 }
 
-impl RtlTcpSupervisor {
+impl RtlTcpSession {
     pub fn new() -> Self {
         let address = std::env::var(RTL_TCP_ADDRESS_ENV)
             .ok()
@@ -190,85 +331,173 @@ impl RtlTcpSupervisor {
             .unwrap_or_else(default_rtl_tcp_address);
 
         Self {
-            process: Arc::new(Mutex::new(None)),
+            state: Arc::new(Mutex::new(None)),
             address,
         }
     }
 
-    fn lock_process(&self) -> MutexGuard<'_, Option<RtlTcpProcess>> {
-        self.process
+    fn lock_state(&self) -> MutexGuard<'_, Option<RunningSession>> {
+        self.state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Returns a connected worker stream, starting or restarting `rtl_tcp` if
-    /// necessary. The readiness handshake is the worker's actual connection;
-    /// no throwaway client session is opened.
-    pub fn connect(&self) -> Result<TcpStream, String> {
-        let mut process = self.lock_process();
+    pub fn ensure_started(&self) -> Result<(), String> {
+        let mut state = self.lock_state();
 
-        if let Some(existing) = process.as_mut() {
-            match existing.child.try_wait() {
-                Ok(None) => {}
-                Ok(Some(status)) => {
-                    eprintln!("rtl_tcp exited ({status}); restarting the hardware bridge");
-                    *process = None;
-                }
-                Err(error) => {
-                    eprintln!("could not check rtl_tcp ({error}); restarting the hardware bridge");
-                    *process = None;
-                }
-            }
+        let healthy = if let Some(running) = state.as_mut() {
+            let child_running = matches!(running.process.child.try_wait(), Ok(None));
+            let reader_running = running.reader_alive.load(Ordering::Acquire);
+            child_running && reader_running
+        } else {
+            false
+        };
+        if healthy {
+            return Ok(());
         }
 
-        if process.is_none() {
-            let started = RtlTcpProcess::start(self.address)
-                .map_err(|error| format!("could not start rtl_tcp: {error}"))?;
-            *process = Some(started);
+        if let Some(mut ended) = state.take() {
+            eprintln!("rtl_tcp session ended; restarting the hardware bridge");
+            ended.shutdown();
         }
 
-        if let Some(stream) = process.as_mut().and_then(RtlTcpProcess::take_stream) {
-            return Ok(stream);
-        }
+        let (process, stream) = RtlTcpProcess::start(self.address)
+            .map_err(|error| format!("could not start rtl_tcp: {error}"))?;
 
-        drop(process);
-        connect_with_retry(self.address, RTL_TCP_CONNECT_TIMEOUT)
-            .map_err(|error| format!("could not connect to rtl_tcp: {error}"))
+        let reader_stream = stream
+            .try_clone()
+            .map_err(|error| format!("could not clone the rtl_tcp stream: {error}"))?;
+        let shutdown_stream = stream
+            .try_clone()
+            .map_err(|error| format!("could not clone the rtl_tcp stream: {error}"))?;
+        let writer = Arc::new(Mutex::new(stream));
+        let subscription = Arc::new(Mutex::new(None));
+        let discard_remaining = Arc::new(AtomicUsize::new(0));
+        let reader_alive = Arc::new(AtomicBool::new(true));
+        let closing = Arc::new(AtomicBool::new(false));
+
+        let thread_subscription = Arc::clone(&subscription);
+        let thread_discard = Arc::clone(&discard_remaining);
+        let thread_alive = Arc::clone(&reader_alive);
+        let thread_closing = Arc::clone(&closing);
+        let reader_thread = thread::Builder::new()
+            .name("rtl_tcp-reader".to_owned())
+            .spawn(move || {
+                sample_reader_loop(
+                    reader_stream,
+                    thread_subscription,
+                    thread_discard,
+                    thread_alive,
+                    thread_closing,
+                )
+            })
+            .map_err(|error| format!("could not start the rtl_tcp reader: {error}"))?;
+
+        *state = Some(RunningSession {
+            process,
+            writer,
+            shutdown_stream,
+            reader_thread: Some(reader_thread),
+            subscription,
+            discard_remaining,
+            reader_alive,
+            closing,
+        });
+        Ok(())
+    }
+
+    fn writer_handle(&self) -> Result<Arc<Mutex<TcpStream>>, String> {
+        let state = self.lock_state();
+        let Some(running) = state.as_ref() else {
+            return Err("rtl_tcp is not connected".to_owned());
+        };
+        if !running.reader_alive.load(Ordering::Acquire) {
+            return Err("rtl_tcp sample stream is not running".to_owned());
+        }
+        Ok(Arc::clone(&running.writer))
+    }
+
+    fn with_writer<T>(
+        &self,
+        operation: impl FnOnce(&mut TcpStream) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let writer = self.writer_handle()?;
+        let mut stream = writer
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        operation(&mut stream)
+    }
+
+    /// Applies new tuning and skips the samples already in flight while the
+    /// hardware and socket pipeline settle.
+    pub fn configure(
+        &self,
+        sample_rate_hz: u32,
+        gain_tenths_db: Option<u16>,
+        frequency_hz: u32,
+    ) -> Result<(), String> {
+        self.with_writer(|stream| {
+            write_sample_rate(stream, sample_rate_hz)?;
+            write_tuner_gain(stream, gain_tenths_db)?;
+            write_frequency(stream, frequency_hz)?;
+            Ok(())
+        })?;
+        self.discard_samples(RETUNE_DISCARD_CHUNKS);
+        Ok(())
+    }
+
+    pub fn set_frequency(&self, frequency_hz: u32) -> Result<(), String> {
+        self.with_writer(|stream| write_frequency(stream, frequency_hz))
+    }
+
+    pub fn set_tuner_gain(&self, gain_tenths_db: Option<u16>) -> Result<(), String> {
+        self.with_writer(|stream| write_tuner_gain(stream, gain_tenths_db))
+    }
+
+    fn discard_samples(&self, count: usize) {
+        let state = self.lock_state();
+        if let Some(running) = state.as_ref() {
+            running.discard_remaining.store(count, Ordering::Release);
+        }
+    }
+
+    pub fn subscribe(&self) -> Result<SampleStream, String> {
+        let (sender, receiver) = mpsc::sync_channel(SAMPLE_QUEUE_CHUNKS);
+        let state = self.lock_state();
+        let Some(running) = state.as_ref() else {
+            return Err("rtl_tcp is not connected".to_owned());
+        };
+        if !running.reader_alive.load(Ordering::Acquire) {
+            return Err("rtl_tcp sample stream is not running".to_owned());
+        }
+        *running
+            .subscription
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(sender);
+        Ok(SampleStream { receiver })
+    }
+
+    pub fn unsubscribe(&self) {
+        let state = self.lock_state();
+        if let Some(running) = state.as_ref() {
+            let _ = running
+                .subscription
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take();
+        }
     }
 
     pub fn stop(&self) {
-        let _ = self.lock_process().take();
+        let running = self.lock_state().take();
+        drop(running);
     }
 }
 
-pub fn send_command(stream: &mut TcpStream, command: u8, value: u32) -> io::Result<()> {
-    let mut packet = [0_u8; 5];
-    packet[0] = command;
-    packet[1..].copy_from_slice(&value.to_be_bytes());
-    stream.write_all(&packet)
-}
-
-pub fn set_sample_rate(stream: &mut TcpStream, sample_rate_hz: u32) -> Result<(), String> {
-    send_command(stream, 0x02, sample_rate_hz)
-        .map_err(|error| format!("could not set the sample rate: {error}"))
-}
-
-pub fn set_frequency(stream: &mut TcpStream, frequency_hz: u32) -> Result<(), String> {
-    send_command(stream, 0x01, frequency_hz)
-        .map_err(|error| format!("could not set the frequency: {error}"))
-}
-
-pub fn set_tuner_gain(stream: &mut TcpStream, gain_tenths_db: Option<u16>) -> Result<(), String> {
-    if let Some(gain) = gain_tenths_db {
-        send_command(stream, 0x03, 1)
-            .map_err(|error| format!("could not select manual gain: {error}"))?;
-        send_command(stream, 0x04, u32::from(gain))
-            .map_err(|error| format!("could not set the tuner gain: {error}"))?;
-    } else {
-        send_command(stream, 0x03, 0)
-            .map_err(|error| format!("could not select automatic gain: {error}"))?;
+impl Default for RtlTcpSession {
+    fn default() -> Self {
+        Self::new()
     }
-    Ok(())
 }
 
 #[cfg(all(test, unix))]
@@ -308,5 +537,21 @@ mod tests {
 
         let _ = child.wait();
         assert!(error.to_string().contains("exited during startup"));
+    }
+
+    #[test]
+    fn sample_reader_reassembles_chunks_and_observes_disconnect() {
+        let (sender, receiver) = mpsc::sync_channel(2);
+        sender.send(vec![1_u8, 2, 3]).unwrap();
+        sender.send(vec![4_u8, 5]).unwrap();
+        let mut reader = SampleStream { receiver }.into_reader(Arc::new(AtomicBool::new(false)));
+
+        let mut first = [0_u8; 5];
+        reader.read_exact(&mut first).unwrap();
+        assert_eq!(first, [1, 2, 3, 4, 5]);
+
+        drop(sender);
+        let mut extra = [0_u8; 1];
+        assert_eq!(reader.read(&mut extra).unwrap(), 0);
     }
 }

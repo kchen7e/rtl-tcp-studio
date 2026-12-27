@@ -1,15 +1,14 @@
 use std::{
     io::Read,
-    net::{Shutdown, TcpStream},
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, Sender},
     },
     thread::{self, JoinHandle},
 };
 
-use crate::hardware::rtl_tcp;
+use crate::hardware::rtl_tcp::{RtlTcpSession, SampleReader, SampleStream};
 
 use super::{RadioState, dsp::*, model::*};
 
@@ -17,7 +16,6 @@ const RADIO_CHUNK_BYTES: usize = 131_072;
 
 pub struct RadioWorkerGuard {
     stop: Arc<AtomicBool>,
-    connection: Arc<Mutex<Option<TcpStream>>>,
     command_tx: Sender<RadioUpdate>,
     thread: Option<JoinHandle<()>>,
 }
@@ -33,26 +31,26 @@ impl RadioWorkerGuard {
         state: RadioState,
         initial_config: RadioConfig,
         initial_settings: RadioSettings,
-        rtl_supervisor: rtl_tcp::RtlTcpSupervisor,
+        samples: SampleStream,
+        rtl_session: RtlTcpSession,
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
-        let connection = Arc::new(Mutex::new(None));
         let (command_tx, command_rx) = mpsc::channel();
 
         let thread_stop = Arc::clone(&stop);
-        let thread_connection = Arc::clone(&connection);
         let thread_state = state.clone();
         let thread = thread::Builder::new()
             .name("radio-worker".to_owned())
             .spawn(move || {
+                let reader = samples.into_reader(Arc::clone(&thread_stop));
                 if let Err(error) = run_radio_worker(
                     thread_state,
                     thread_stop.clone(),
-                    thread_connection,
+                    reader,
                     command_rx,
                     initial_config,
                     initial_settings,
-                    rtl_supervisor,
+                    rtl_session,
                 ) && !thread_stop.load(Ordering::Relaxed)
                 {
                     eprintln!("Radio worker stopped: {error}");
@@ -62,7 +60,6 @@ impl RadioWorkerGuard {
 
         Self {
             stop,
-            connection,
             command_tx,
             thread: Some(thread),
         }
@@ -74,12 +71,6 @@ impl RadioWorkerGuard {
 
     fn shutdown_worker(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-
-        if let Ok(mut connection) = self.connection.lock()
-            && let Some(stream) = connection.take()
-        {
-            let _ = stream.shutdown(Shutdown::Both);
-        }
 
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
@@ -100,11 +91,11 @@ impl Drop for RadioWorkerGuard {
 fn run_radio_worker(
     state: RadioState,
     stop: Arc<AtomicBool>,
-    connection: Arc<Mutex<Option<TcpStream>>>,
+    samples: SampleReader,
     command_rx: Receiver<RadioUpdate>,
     initial_config: RadioConfig,
     initial_settings: RadioSettings,
-    rtl_supervisor: rtl_tcp::RtlTcpSupervisor,
+    rtl_session: RtlTcpSession,
 ) -> Result<(), String> {
     if stop.load(Ordering::Relaxed) {
         return Ok(());
@@ -112,42 +103,23 @@ fn run_radio_worker(
     receive_radio_samples(
         state,
         &stop,
-        &connection,
+        samples,
         command_rx,
         initial_config,
         initial_settings,
-        &rtl_supervisor,
+        &rtl_session,
     )
 }
 
 fn receive_radio_samples(
     state: RadioState,
     stop: &AtomicBool,
-    connection: &Mutex<Option<TcpStream>>,
+    mut samples: SampleReader,
     command_rx: Receiver<RadioUpdate>,
     initial_config: RadioConfig,
     initial_settings: RadioSettings,
-    rtl_supervisor: &rtl_tcp::RtlTcpSupervisor,
+    rtl_session: &RtlTcpSession,
 ) -> Result<(), String> {
-    let mut stream = rtl_supervisor.connect()?;
-    if stop.load(Ordering::Relaxed) {
-        return Ok(());
-    }
-    rtl_tcp::set_sample_rate(&mut stream, RADIO_SAMPLE_RATE)?;
-    rtl_tcp::set_tuner_gain(&mut stream, initial_settings.gain_tenths_db)?;
-    rtl_tcp::set_frequency(&mut stream, initial_config.frequency_hz as u32)?;
-
-    if stop.load(Ordering::Relaxed) {
-        return Ok(());
-    }
-
-    let shared_stream = stream
-        .try_clone()
-        .map_err(|error| format!("could not clone the rtl_tcp stream: {error}"))?;
-    *connection
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(shared_stream);
-
     println!(
         "📻 Radio receiver active on {:.3} MHz ({:?})",
         initial_config.frequency_hz as f64 / 1_000_000.0,
@@ -177,7 +149,7 @@ fn receive_radio_samples(
             break;
         }
 
-        stream
+        samples
             .read_exact(&mut raw)
             .map_err(|error| format!("could not read IQ samples: {error}"))?;
 
@@ -189,10 +161,10 @@ fn receive_radio_samples(
             let next_config = next_update.config;
             let next_settings = next_update.settings;
             if next_config.frequency_hz != config.frequency_hz {
-                rtl_tcp::set_frequency(&mut stream, next_config.frequency_hz as u32)?;
+                rtl_session.set_frequency(next_config.frequency_hz as u32)?;
             }
             if next_settings.gain_tenths_db != settings.gain_tenths_db {
-                rtl_tcp::set_tuner_gain(&mut stream, next_settings.gain_tenths_db)?;
+                rtl_session.set_tuner_gain(next_settings.gain_tenths_db)?;
             }
             if next_config.modulation != config.modulation {
                 demodulator = Demodulator::new(next_config.modulation);
