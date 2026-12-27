@@ -8,16 +8,20 @@ export interface Plane {
   longitude: number | null
   groundspeed: number | null
   track: number | null
+  squawk: string | null
   msgs: number
   first_seen: number
   last_seen: number
   trail: TrailPoint[]
   age_sec: number
+  stale: boolean
 }
 
 export interface PlanesResponse {
   count: number
-  window_mins: number
+  active_secs: number
+  expiry_secs: number
+  identity_cache_secs: number
   planes: Plane[]
 }
 

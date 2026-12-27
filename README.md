@@ -71,21 +71,25 @@ including the audio and spectrum WebSockets.
 ## Receiver modes
 
 There is one tuner and therefore one receive mode at a time. Flight uses the
-RTL-SDR at 1090 MHz; Radio and Spectrum retune the same dongle to the selected
+RTL-SDR at 1,090 MHz; Radio and Spectrum retune the same dongle to the selected
 frequency. Switching to Radio or Spectrum pauses ADS-B reception. Returning to
-Flight restarts the 1090 MHz worker. An aircraft stays in the 5-minute window
-from its last message; continuing messages keep it active, while its age rises
-when the radar is paused or packets stop.
+Flight restarts the 1,090 MHz worker. An aircraft is active for 8 seconds after
+its last message, is dimmed with a dotted trail until 60 seconds, and is then
+removed from the visible table and radar. Receiving it again resets its age.
 
-Only contacts with at least two received messages are shown. Single-message DF17
-(Downlink Format 17) frames are kept in memory for the window, so a second
-message promotes them to the table, but one-off pings and noise do not create
-ghost rows.
+The ICAO (International Civil Aviation Organization) address is cached in a
+separate identity table for 5 minutes after expiry. If the aircraft returns
+within that time, its previously learned callsign and squawk are restored.
+
+Only contacts with at least two received messages are shown. Single-message
+DF17/DF18 (Downlink Format 17/18) frames are kept in memory for the window, so
+a second message promotes them to the table, but one-off pings and noise do not
+create ghost rows.
 
 Messages are grouped by the aircraft's 24-bit ICAO (International Civil
 Aviation Organization) address, shown as six hexadecimal digits. The callsign is
 not the primary key because it can be absent or change. Within DF17 Extended
-Squitter, the decoder extracts:
+Squitter and ICAO-addressed DF18 variants, the decoder extracts:
 
 - aircraft identification, type codes 1–4 (callsign)
 - surface position, type codes 5–8 (groundspeed and track only)
@@ -94,12 +98,35 @@ Squitter, the decoder extracts:
 
 Other DF17 message types — aircraft status, target state, operational status
 and reserved types — are accepted but currently produce only the ICAO identity.
+DF18 coarse TIS-B positions and addresses flagged as non-ICAO are skipped.
 Legacy Mode-S DF4/DF5/DF11 replies are not decoded.
 
 The Flight header shows the receiver settings: 1,090 MHz, PPM (pulse-position
 modulation), 2.0 MSPS and 49.6 dB manual gain. The traffic table has an
 Imperial/Metric units toggle; metric shows altitude in metres and groundspeed
 in km/h (distance remains in km).
+
+## Tracking types and protocol registry
+
+The backend has a separate `tracking` module. A `TrackingType` owns the tuner
+frequency, sample rate, gain and a `FormatProtocol` object; the SDR worker
+receives that object instead of hard-coding ADS-B. The protocol's `decode`
+method is called through `decode_signal(protocol, signal)` before results are
+recorded and returned by the API.
+
+The registry currently contains:
+
+| Tracking type | Formats | Status |
+| --- | --- | --- |
+| ADS-B (1090ES) | DF17, DF18 | Available |
+| Mode S (Standard) | DF4, DF5, DF11, DF20, DF21 | Decoder not implemented |
+| MLAT (Multilateration) | Borrowed DF4/DF5/DF11 replies | Needs multiple time-synchronised receivers |
+| Mode A/C (Legacy) | Mode A squawk and Mode C altitude pulses | Pulse decoder not implemented |
+| UAT (978 MHz) | Universal Access Transceiver | Needs a 978 MHz UAT-capable receiver and decoder |
+
+Only ADS-B 1090ES is wired to the tuner in this build. The registry is exposed
+at `GET /api/tracking/types` so a selector can be added without putting protocol
+details in the hardware worker.
 
 Supported demodulation modes are WFM, NFM, AM, USB, LSB, CW and analogue PM.
 Audio is mono 48 kHz PCM streamed over a WebSocket. Demodulation is analogue
@@ -191,11 +218,14 @@ station is on air.
 ## API
 
 - `GET /api/health` returns `{"status":"ok"}`.
-- `GET /api/planes` returns the aircraft currently within the 5-minute window
-  that have at least two messages. The response contains `count`,
-  `window_mins`, and a `planes` array. Each plane includes `icao`, `callsign`,
-  `altitude`, `latitude`, `longitude`, `groundspeed`, `track`, `msgs`,
-  `first_seen`, `last_seen`, `trail`, and `age_sec`.
+- `GET /api/planes` returns visible aircraft with at least two messages. The
+  response contains `count`, `active_secs`, `expiry_secs`,
+  `identity_cache_secs`, and a `planes` array. Each plane includes `icao`,
+  `callsign`, `altitude`, `latitude`, `longitude`, `groundspeed`, `track`,
+  `squawk`, `msgs`, `first_seen`, `last_seen`, `trail`, `age_sec`, and
+  `stale`.
+- `GET /api/tracking/types` returns the current tracking type and the
+  tracking/protocol registry with availability and unavailable reasons.
 - `GET /api/receiver/status` returns the active receiver mode and radio settings.
 - `POST /api/radio/tune` accepts `frequency_hz` and `modulation`, switches to
   Radio mode and tunes the receiver.

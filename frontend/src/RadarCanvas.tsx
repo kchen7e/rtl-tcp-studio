@@ -100,9 +100,14 @@ export function RadarCanvas({
         const isSelected = plane.icao === selectedIcao
 
         if (plane.trail.length > 1) {
+          context.setLineDash(plane.stale ? [4, 4] : [])
           context.strokeStyle = isSelected
-            ? '#facc15'
-            : 'rgba(56, 189, 248, 0.55)'
+            ? plane.stale
+              ? '#a16207'
+              : '#facc15'
+            : plane.stale
+              ? 'rgba(100, 116, 139, 0.65)'
+              : 'rgba(56, 189, 248, 0.55)'
           context.lineWidth = isSelected ? 2.5 : 1.5
           context.beginPath()
 
@@ -118,6 +123,7 @@ export function RadarCanvas({
             }
           })
           context.stroke()
+          context.setLineDash([])
         }
 
         const { deltaX, deltaY } = toKilometres(plane.latitude, plane.longitude)
@@ -127,7 +133,13 @@ export function RadarCanvas({
         context.save()
         context.translate(planeX, planeY)
         context.rotate(((plane.track ?? 0) * Math.PI) / 180)
-        context.fillStyle = isSelected ? '#facc15' : '#38bdf8'
+        context.fillStyle = isSelected
+          ? plane.stale
+            ? '#a16207'
+            : '#facc15'
+          : plane.stale
+            ? '#64748b'
+            : '#38bdf8'
         context.beginPath()
         context.moveTo(0, -9)
         context.lineTo(6, 7)
@@ -137,7 +149,13 @@ export function RadarCanvas({
         context.fill()
         context.restore()
 
-        context.fillStyle = isSelected ? '#fef08a' : '#f8fafc'
+        context.fillStyle = isSelected
+          ? plane.stale
+            ? '#ca8a04'
+            : '#fef08a'
+          : plane.stale
+            ? '#64748b'
+            : '#f8fafc'
         context.font = 'bold 11px sans-serif'
         const altitude =
           plane.altitude == null

@@ -9,6 +9,7 @@ use crate::{
         validate_radio_config, validate_radio_settings,
     },
     sdr,
+    tracking::{self, TrackingType},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -38,6 +39,7 @@ pub struct ReceiverController {
     radar: RadarState,
     radio: RadioState,
     sdr_enabled: bool,
+    tracking_type: &'static TrackingType,
 }
 
 impl ReceiverController {
@@ -47,7 +49,9 @@ impl ReceiverController {
         sdr_enabled: bool,
         initial_radio_config: RadioConfig,
     ) -> Self {
-        let radar_worker = sdr_enabled.then(|| sdr::WorkerGuard::start(radar.clone()));
+        let tracking_type = tracking::default_tracking_type();
+        let radar_worker =
+            sdr_enabled.then(|| sdr::WorkerGuard::start(radar.clone(), tracking_type));
         let inner = ControllerInner {
             mode: ReceiverMode::Radar,
             radar_worker,
@@ -63,6 +67,7 @@ impl ReceiverController {
             radar,
             radio,
             sdr_enabled,
+            tracking_type,
         }
     }
 
@@ -92,6 +97,10 @@ impl ReceiverController {
 
     pub fn radio(&self) -> RadioState {
         self.radio.clone()
+    }
+
+    pub fn tracking_type(&self) -> &'static TrackingType {
+        self.tracking_type
     }
 
     pub fn activate_radio(&self, config: RadioConfig) -> Result<ReceiverStatus, String> {
@@ -183,7 +192,10 @@ impl ReceiverController {
             if let Some(worker) = inner.radio_worker.take() {
                 worker.stop();
             }
-            inner.radar_worker = Some(sdr::WorkerGuard::start(self.radar.clone()));
+            inner.radar_worker = Some(sdr::WorkerGuard::start(
+                self.radar.clone(),
+                self.tracking_type,
+            ));
         }
         inner.mode = ReceiverMode::Radar;
 

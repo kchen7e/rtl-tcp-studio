@@ -8,6 +8,7 @@ mod radar;
 mod radio;
 mod receiver;
 mod sdr;
+mod tracking;
 
 use std::{env, net::SocketAddr, path::PathBuf};
 

@@ -86,9 +86,7 @@ export function AircraftTable({
               <TableRow
                 key={plane.icao}
                 className={
-                  isSelected
-                    ? 'cursor-pointer bg-primary/15 hover:bg-primary/15'
-                    : 'cursor-pointer'
+                  `${isSelected ? 'cursor-pointer bg-primary/15 hover:bg-primary/15' : 'cursor-pointer'}${plane.stale ? ' opacity-60' : ''}`
                 }
                 onClick={() => onSelect(plane.icao)}
               >
@@ -109,6 +107,7 @@ export function AircraftTable({
                     </span>
                     <span className="text-[10px] leading-tight font-normal text-muted-foreground">
                       {plane.icao}
+                      {plane.squawk ? ` · Squawk ${plane.squawk}` : ''}
                     </span>
                   </Button>
                 </TableCell>

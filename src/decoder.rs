@@ -1,7 +1,7 @@
 use std::{collections::HashMap, sync::OnceLock};
 
 use rs1090::decode::{
-    DF, Message, adsb::ME, bds::bds09::AirborneVelocitySubType,
+    ControlFieldType, DF, Message, adsb::ME, bds::bds09::AirborneVelocitySubType,
     cpr::airborne_position_with_reference, crc::modes_checksum,
 };
 
@@ -16,6 +16,7 @@ pub struct DecodedAdsb {
     pub longitude: Option<f64>,
     pub groundspeed: Option<i32>,
     pub track: Option<f64>,
+    pub squawk: Option<String>,
 }
 
 impl DecodedAdsb {
@@ -28,27 +29,32 @@ impl DecodedAdsb {
             longitude: None,
             groundspeed: None,
             track: None,
+            squawk: None,
         }
     }
 }
 
-/// Decodes a 112-bit DF17 frame, first repairing a single-bit CRC error if possible.
+/// Decodes a 112-bit DF17/DF18 Extended Squitter frame, first repairing a
+/// single-bit CRC error if possible.
 pub fn decode_adsb_frame(frame_bits: u128) -> Option<DecodedAdsb> {
     let repaired = repair_frame(frame_bits)?;
     let frame = frame_bytes(repaired);
 
-    if frame[0] >> 3 != 17 {
-        return None;
-    }
-
     let message = Message::try_from(frame.as_slice()).ok()?;
-    let DF::ExtendedSquitterADSB(adsb) = message.df else {
-        return None;
+    let (icao, message_element) = match &message.df {
+        DF::ExtendedSquitterADSB(adsb) => (adsb.icao24.0, &adsb.message),
+        DF::ExtendedSquitterTisB { cf, .. } => {
+            if cf.imf == Some(true) || matches!(cf.field_type, ControlFieldType::TISB_COARSE) {
+                return None;
+            }
+            (cf.aa.0, &cf.me)
+        }
+        _ => return None,
     };
 
-    let mut decoded = DecodedAdsb::new(format!("{:06X}", adsb.icao24.0));
+    let mut decoded = DecodedAdsb::new(format!("{icao:06X}"));
 
-    match &adsb.message {
+    match message_element {
         ME::BDS05 { inner, .. } => {
             decoded.altitude = inner.alt;
             if let Some(position) =
@@ -164,6 +170,16 @@ mod tests {
         assert_eq!(decoded.icao, "485020");
         assert_eq!(decoded.groundspeed, Some(159));
         assert_eq!(decoded.track, Some(182.9));
+    }
+
+    #[test]
+    fn decodes_a_df18_non_transponder_identification_message() {
+        let decoded = decode_adsb_frame(bits("9038a080120d3060d2082022a465"))
+            .expect("DF18 identification message should decode");
+
+        assert_eq!(decoded.icao, "38A080");
+        assert_eq!(decoded.callsign.as_deref(), Some("CSA4"));
+        assert_eq!(decoded.altitude, None);
     }
 
     #[test]

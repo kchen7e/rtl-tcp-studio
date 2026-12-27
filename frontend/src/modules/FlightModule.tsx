@@ -38,7 +38,9 @@ export function FlightModule() {
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
   const [selectedIcao, setSelectedIcao] = useState<string | null>(null)
   const [rangeKm, setRangeKm] = useState(50)
-  const [windowMins, setWindowMins] = useState(5)
+  const [activeSecs, setActiveSecs] = useState(8)
+  const [expirySecs, setExpirySecs] = useState(60)
+  const [identityCacheSecs, setIdentityCacheSecs] = useState(300)
   const [unitSystem, setUnitSystem] = useState<UnitSystem>(() => {
     try {
       return window.localStorage.getItem('rtl-adsb.flight.units') === 'metric'
@@ -62,7 +64,9 @@ export function FlightModule() {
         if (cancelled) return
 
         setPlanes(data.planes)
-        setWindowMins(data.window_mins)
+        setActiveSecs(data.active_secs)
+        setExpirySecs(data.expiry_secs)
+        setIdentityCacheSecs(data.identity_cache_secs)
         setHasLoaded(true)
         setErrorMessage(null)
         setLastUpdated(new Date())
@@ -102,7 +106,7 @@ export function FlightModule() {
   }
 
   const statusMessage = hasLoaded
-    ? `Tracking ${planes.length} aircraft (2+ messages, ${windowMins}-minute rolling window)`
+    ? `Tracking ${planes.length} aircraft · 2+ messages · stale after ${activeSecs}s · expires at ${expirySecs}s`
     : 'Scanning aircraft window…'
 
   return (
@@ -184,14 +188,20 @@ export function FlightModule() {
           </Card>
           <Card size="sm" className="gap-2 bg-[#111c33] ring-border">
             <CardContent>
-              <p className="text-[11px] text-muted-foreground">Window</p>
+              <p className="text-[11px] text-muted-foreground">Expiry</p>
               <p className="mt-0.5 text-[23px] leading-none font-semibold tracking-tight text-slate-50">
-                {windowMins}
-                <span className="ml-1 text-xs font-normal text-muted-foreground">min</span>
+                {expirySecs}
+                <span className="ml-1 text-xs font-normal text-muted-foreground">s</span>
+              </p>
+              <p className="text-[10px] leading-snug text-muted-foreground">
+                stale after {activeSecs}s
               </p>
             </CardContent>
           </Card>
         </div>
+        <p className="-mt-1.5 mb-2 text-[10px] leading-snug text-muted-foreground">
+          Callsign and squawk identity cache: {Math.round(identityCacheSecs / 60)} min
+        </p>
 
         {errorMessage && (
           <Alert variant="destructive" className="mb-2.5">

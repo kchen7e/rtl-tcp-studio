@@ -2,8 +2,9 @@ use serde::Serialize;
 
 pub const REFERENCE_LAT: f64 = -27.86; // Coomera, QLD
 pub const REFERENCE_LON: f64 = 153.31;
-pub const WINDOW_SECONDS: f64 = 5.0 * 60.0;
-pub const WINDOW_MINUTES: u64 = 5;
+pub const ACTIVE_SECONDS: f64 = 8.0;
+pub const VISIBLE_SECONDS: f64 = 60.0;
+pub const IDENTITY_CACHE_SECONDS: f64 = 5.0 * 60.0;
 pub const MIN_VISIBLE_MESSAGES: u64 = 2;
 
 pub const POSITION_RADIUS_DEGREES: f64 = 4.5;
@@ -18,6 +19,7 @@ pub struct StoredPlane {
     pub longitude: Option<f64>,
     pub groundspeed: Option<i32>,
     pub track: Option<f64>,
+    pub squawk: Option<String>,
     pub msgs: u64,
     pub first_seen: f64,
     pub last_seen: f64,
@@ -34,6 +36,7 @@ impl StoredPlane {
             longitude: None,
             groundspeed: None,
             track: None,
+            squawk: None,
             msgs: 0,
             first_seen: now,
             last_seen: now,
@@ -51,11 +54,13 @@ pub struct Plane {
     pub longitude: Option<f64>,
     pub groundspeed: Option<i32>,
     pub track: Option<f64>,
+    pub squawk: Option<String>,
     pub msgs: u64,
     pub first_seen: f64,
     pub last_seen: f64,
     pub trail: Vec<(f64, f64, f64)>,
     pub age_sec: u64,
+    pub stale: bool,
 }
 
 impl Plane {
@@ -68,11 +73,13 @@ impl Plane {
             longitude: plane.longitude,
             groundspeed: plane.groundspeed,
             track: plane.track,
+            squawk: plane.squawk.clone(),
             msgs: plane.msgs,
             first_seen: plane.first_seen,
             last_seen: plane.last_seen,
             trail: plane.trail.clone(),
             age_sec: (now - plane.last_seen).max(0.0).round() as u64,
+            stale: now - plane.last_seen > ACTIVE_SECONDS,
         }
     }
 }
@@ -80,6 +87,8 @@ impl Plane {
 #[derive(Debug, Serialize)]
 pub struct PlanesResponse {
     pub count: usize,
-    pub window_mins: u64,
+    pub active_secs: u64,
+    pub expiry_secs: u64,
+    pub identity_cache_secs: u64,
     pub planes: Vec<Plane>,
 }

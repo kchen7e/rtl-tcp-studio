@@ -10,17 +10,14 @@ use std::{
     time::Duration,
 };
 
-use crate::{decoder, radar::RadarState};
+use crate::{
+    radar::RadarState,
+    tracking::{self, Signal, TrackingType},
+};
 
 const RTL_TCP_ADDRESS: &str = "127.0.0.1:1234";
 const READ_CHUNK_BYTES: usize = 262_144;
 const SAMPLE_COUNT: usize = READ_CHUNK_BYTES / 2;
-const PREAMBLE_SAMPLES: usize = 16;
-const MESSAGE_SAMPLES: usize = 240;
-const CANDIDATE_END_MARGIN: usize = 242;
-
-const PREAMBLE_HIGH_INDICES: [usize; 4] = [0, 2, 7, 9];
-const PREAMBLE_LOW_INDICES: [usize; 12] = [1, 3, 4, 5, 6, 8, 10, 11, 12, 13, 14, 15];
 
 pub struct WorkerGuard {
     stop: Arc<AtomicBool>,
@@ -29,7 +26,7 @@ pub struct WorkerGuard {
 }
 
 impl WorkerGuard {
-    pub fn start(radar: RadarState) -> Self {
+    pub fn start(radar: RadarState, tracking_type: &'static TrackingType) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let connection = Arc::new(Mutex::new(None));
 
@@ -38,7 +35,7 @@ impl WorkerGuard {
         let thread = thread::Builder::new()
             .name("sdr-worker".to_owned())
             .spawn(move || {
-                if let Err(error) = run_sdr(&radar, &thread_stop, &thread_connection)
+                if let Err(error) = run_sdr(&radar, &thread_stop, &thread_connection, tracking_type)
                     && !thread_stop.load(Ordering::Relaxed)
                 {
                     eprintln!("SDR worker stopped: {error}");
@@ -82,6 +79,7 @@ fn run_sdr(
     radar: &RadarState,
     stop: &AtomicBool,
     connection: &Mutex<Option<TcpStream>>,
+    tracking_type: &'static TrackingType,
 ) -> Result<(), String> {
     let _ = Command::new("killall")
         .args(["-9", "rtl_tcp"])
@@ -97,7 +95,7 @@ fn run_sdr(
         if stop.load(Ordering::Relaxed) {
             return Ok(());
         }
-        receive_samples(radar, stop, connection)
+        receive_samples(radar, stop, connection, tracking_type)
     })();
 
     stop_rtl_tcp(&mut process);
@@ -121,7 +119,18 @@ fn receive_samples(
     radar: &RadarState,
     stop: &AtomicBool,
     connection: &Mutex<Option<TcpStream>>,
+    tracking_type: &'static TrackingType,
 ) -> Result<(), String> {
+    let sample_rate_hz = tracking_type
+        .sample_rate_hz
+        .ok_or_else(|| format!("{} has no sample rate configured", tracking_type.name))?;
+    let frequency_hz = tracking_type
+        .frequency_hz
+        .ok_or_else(|| format!("{} has no frequency configured", tracking_type.name))?;
+    let protocol = tracking_type
+        .protocol()
+        .ok_or_else(|| format!("{} is not available", tracking_type.name))?;
+
     let address: SocketAddr = RTL_TCP_ADDRESS
         .parse()
         .map_err(|error| format!("invalid rtl_tcp address: {error}"))?;
@@ -133,13 +142,18 @@ fn receive_samples(
         .read_exact(&mut header)
         .map_err(|error| format!("could not read the rtl_tcp header: {error}"))?;
 
-    send_command(&mut stream, 0x02, 2_000_000)
+    send_command(&mut stream, 0x02, sample_rate_hz)
         .map_err(|error| format!("could not set the sample rate: {error}"))?;
-    send_command(&mut stream, 0x03, 1)
-        .map_err(|error| format!("could not select manual gain: {error}"))?;
-    send_command(&mut stream, 0x04, 496)
-        .map_err(|error| format!("could not set the gain: {error}"))?;
-    send_command(&mut stream, 0x01, 1_090_000_000)
+    if let Some(gain_tenths_db) = tracking_type.manual_gain_tenths_db {
+        send_command(&mut stream, 0x03, 1)
+            .map_err(|error| format!("could not select manual gain: {error}"))?;
+        send_command(&mut stream, 0x04, u32::from(gain_tenths_db))
+            .map_err(|error| format!("could not set the gain: {error}"))?;
+    } else {
+        send_command(&mut stream, 0x03, 0)
+            .map_err(|error| format!("could not select automatic gain: {error}"))?;
+    }
+    send_command(&mut stream, 0x01, frequency_hz as u32)
         .map_err(|error| format!("could not set the frequency: {error}"))?;
 
     if stop.load(Ordering::Relaxed) {
@@ -153,7 +167,11 @@ fn receive_samples(
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(shared_stream);
 
-    println!("📡 High-sensitivity 1090 MHz decoder active -> http://127.0.0.1:8000");
+    println!(
+        "📡 {} receiver active at {:.3} MHz -> http://127.0.0.1:8000",
+        tracking_type.name,
+        frequency_hz as f64 / 1_000_000.0
+    );
 
     let mut raw = vec![0_u8; READ_CHUNK_BYTES];
     let mut magnitudes = Vec::with_capacity(SAMPLE_COUNT);
@@ -168,7 +186,15 @@ fn receive_samples(
             .map_err(|error| format!("could not read IQ samples: {error}"))?;
 
         calculate_magnitudes(&raw, &mut magnitudes);
-        process_samples(&magnitudes, radar);
+        let signal = Signal {
+            envelope: &magnitudes,
+            sample_rate_hz,
+        };
+        let messages = tracking::decode_signal(protocol, &signal);
+        let now = crate::radar::unix_seconds();
+        for message in messages {
+            radar.record(message, now);
+        }
         radar.prune_old_planes();
     }
 
@@ -194,98 +220,9 @@ fn calculate_magnitudes(raw: &[u8], out: &mut Vec<f32>) {
     }
 }
 
-fn process_samples(magnitudes: &[f32], radar: &RadarState) {
-    if magnitudes.is_empty() {
-        return;
-    }
-
-    let noise = median(magnitudes);
-    let threshold = noise * 1.85;
-    let candidate_end = magnitudes.len().saturating_sub(CANDIDATE_END_MARGIN);
-    let mut sample_index = 1;
-
-    while sample_index < candidate_end {
-        if magnitudes[sample_index] <= threshold {
-            sample_index += 1;
-            continue;
-        }
-
-        let base_index = sample_index + 1;
-        let mut decoded_any = false;
-
-        for offset in [0_isize, -1, 1] {
-            let position = base_index as isize + offset;
-            let Ok(position) = usize::try_from(position) else {
-                continue;
-            };
-            let Some(window) = magnitudes.get(position..position + PREAMBLE_SAMPLES) else {
-                continue;
-            };
-
-            let high = PREAMBLE_HIGH_INDICES
-                .iter()
-                .map(|index| window[*index])
-                .sum::<f32>()
-                / PREAMBLE_HIGH_INDICES.len() as f32;
-            let low = PREAMBLE_LOW_INDICES
-                .iter()
-                .map(|index| window[*index])
-                .sum::<f32>()
-                / PREAMBLE_LOW_INDICES.len() as f32;
-
-            if high <= low * 1.35 {
-                continue;
-            }
-
-            let Some(message_samples) =
-                magnitudes.get(position + PREAMBLE_SAMPLES..position + MESSAGE_SAMPLES)
-            else {
-                continue;
-            };
-
-            let mut frame_bits = 0_u128;
-            let (pairs, _) = message_samples.as_chunks::<2>();
-            for pair in pairs {
-                frame_bits = (frame_bits << 1) | u128::from(pair[0] > pair[1]);
-            }
-
-            if let Some(decoded) = decoder::decode_adsb_frame(frame_bits) {
-                radar.record(decoded, crate::radar::unix_seconds());
-                decoded_any = true;
-                break;
-            }
-        }
-
-        sample_index += if decoded_any { MESSAGE_SAMPLES } else { 1 };
-    }
-}
-
-fn median(values: &[f32]) -> f32 {
-    let mut sorted = values.to_vec();
-    let middle = sorted.len() / 2;
-    sorted.select_nth_unstable_by(middle, f32::total_cmp);
-
-    if sorted.len() % 2 == 1 {
-        sorted[middle]
-    } else {
-        let upper = sorted[middle];
-        let lower = sorted[..middle]
-            .iter()
-            .copied()
-            .fold(f32::NEG_INFINITY, f32::max);
-        (lower + upper) / 2.0
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn calculates_median_for_odd_and_even_lengths() {
-        assert_eq!(median(&[3.0, 1.0, 2.0]), 2.0);
-        assert_eq!(median(&[4.0, 1.0, 3.0, 2.0]), 2.5);
-    }
 
     #[test]
     fn converts_iq_pairs_to_magnitudes() {
@@ -298,36 +235,5 @@ mod tests {
         assert!(magnitudes[1] > 0.99);
         assert!(magnitudes[2] > 0.99);
         assert!(magnitudes[3] > 0.99);
-    }
-
-    #[test]
-    fn detects_and_records_a_message_from_samples() {
-        let mut magnitudes = vec![0.01_f32; SAMPLE_COUNT];
-        let message_start = 1000;
-        let message: u128 = u128::from_str_radix("8D4840D6202CC371C32CE0576098", 16).unwrap();
-
-        for index in PREAMBLE_HIGH_INDICES {
-            magnitudes[message_start + index] = 1.0;
-        }
-        for index in PREAMBLE_LOW_INDICES {
-            magnitudes[message_start + index] = 0.1;
-        }
-
-        for bit_index in 0..112 {
-            let bit_set = (message >> (111 - bit_index)) & 1 == 1;
-            let sample_start = message_start + PREAMBLE_SAMPLES + bit_index * 2;
-            magnitudes[sample_start] = if bit_set { 1.0 } else { 0.1 };
-            magnitudes[sample_start + 1] = if bit_set { 0.1 } else { 1.0 };
-        }
-
-        let radar = RadarState::new();
-        process_samples(&magnitudes, &radar);
-        process_samples(&magnitudes, &radar);
-
-        let snapshot = radar.snapshot();
-        assert_eq!(snapshot.count, 1);
-        assert_eq!(snapshot.planes[0].icao, "4840D6");
-        assert_eq!(snapshot.planes[0].callsign.as_deref(), Some("KLM1023"));
-        assert_eq!(snapshot.planes[0].msgs, 2);
     }
 }

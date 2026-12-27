@@ -7,14 +7,23 @@ use std::{
 use crate::{
     decoder::DecodedAdsb,
     model::{
-        MIN_VISIBLE_MESSAGES, POSITION_RADIUS_DEGREES, POSITION_TRAIL_EPSILON, Plane,
-        PlanesResponse, REFERENCE_LAT, REFERENCE_LON, StoredPlane, WINDOW_MINUTES, WINDOW_SECONDS,
+        ACTIVE_SECONDS, IDENTITY_CACHE_SECONDS, MIN_VISIBLE_MESSAGES, POSITION_RADIUS_DEGREES,
+        POSITION_TRAIL_EPSILON, Plane, PlanesResponse, REFERENCE_LAT, REFERENCE_LON, StoredPlane,
+        VISIBLE_SECONDS,
     },
 };
 
 #[derive(Clone, Default)]
 pub struct RadarState {
     planes: Arc<Mutex<HashMap<String, StoredPlane>>>,
+    identity_cache: Arc<Mutex<HashMap<String, CachedIdentity>>>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct CachedIdentity {
+    callsign: Option<String>,
+    squawk: Option<String>,
+    last_seen: f64,
 }
 
 impl RadarState {
@@ -28,11 +37,26 @@ impl RadarState {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    fn lock_identity_cache(&self) -> MutexGuard<'_, HashMap<String, CachedIdentity>> {
+        self.identity_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     pub fn record(&self, decoded: DecodedAdsb, now: f64) {
         let mut planes = self.lock_planes();
-        let plane = planes
-            .entry(decoded.icao.clone())
-            .or_insert_with(|| StoredPlane::new(decoded.icao.clone(), now));
+        let mut identity_cache = self.lock_identity_cache();
+        identity_cache.retain(|_, identity| now - identity.last_seen <= IDENTITY_CACHE_SECONDS);
+        let cached_identity = identity_cache.get(&decoded.icao).cloned();
+
+        let plane = planes.entry(decoded.icao.clone()).or_insert_with(|| {
+            let mut plane = StoredPlane::new(decoded.icao.clone(), now);
+            if let Some(identity) = cached_identity {
+                plane.callsign = identity.callsign;
+                plane.squawk = identity.squawk;
+            }
+            plane
+        });
 
         plane.last_seen = now;
         plane.msgs += 1;
@@ -48,6 +72,9 @@ impl RadarState {
         }
         if let Some(track) = decoded.track {
             plane.track = Some(track);
+        }
+        if let Some(squawk) = decoded.squawk {
+            plane.squawk = Some(squawk);
         }
 
         if let (Some(latitude), Some(longitude)) = (decoded.latitude, decoded.longitude) {
@@ -68,21 +95,34 @@ impl RadarState {
                 if should_append {
                     plane.trail.push((latitude, longitude, now));
                 }
-                plane.trail.retain(|point| now - point.2 <= WINDOW_SECONDS);
+                plane.trail.retain(|point| now - point.2 <= VISIBLE_SECONDS);
             }
+        }
+
+        let identity = identity_cache.entry(decoded.icao.clone()).or_default();
+        identity.last_seen = now;
+        if let Some(callsign) = &plane.callsign {
+            identity.callsign = Some(callsign.clone());
+        }
+        if let Some(squawk) = &plane.squawk {
+            identity.squawk = Some(squawk.clone());
         }
     }
 
     pub fn prune_old_planes(&self) {
         let now = unix_seconds();
-        self.lock_planes()
-            .retain(|_, plane| now - plane.last_seen <= WINDOW_SECONDS);
+        let mut planes = self.lock_planes();
+        let mut identity_cache = self.lock_identity_cache();
+        planes.retain(|_, plane| now - plane.last_seen <= VISIBLE_SECONDS);
+        identity_cache.retain(|_, identity| now - identity.last_seen <= IDENTITY_CACHE_SECONDS);
     }
 
     pub fn snapshot(&self) -> PlanesResponse {
         let now = unix_seconds();
         let mut planes = self.lock_planes();
-        planes.retain(|_, plane| now - plane.last_seen <= WINDOW_SECONDS);
+        let mut identity_cache = self.lock_identity_cache();
+        planes.retain(|_, plane| now - plane.last_seen <= VISIBLE_SECONDS);
+        identity_cache.retain(|_, identity| now - identity.last_seen <= IDENTITY_CACHE_SECONDS);
 
         let mut snapshot: Vec<Plane> = planes
             .values()
@@ -93,7 +133,9 @@ impl RadarState {
 
         PlanesResponse {
             count: snapshot.len(),
-            window_mins: WINDOW_MINUTES,
+            active_secs: ACTIVE_SECONDS as u64,
+            expiry_secs: VISIBLE_SECONDS as u64,
+            identity_cache_secs: IDENTITY_CACHE_SECONDS as u64,
             planes: snapshot,
         }
     }
@@ -119,6 +161,7 @@ mod tests {
             longitude: None,
             groundspeed: None,
             track: None,
+            squawk: None,
         }
     }
 
@@ -134,5 +177,61 @@ mod tests {
         let snapshot = radar.snapshot();
         assert_eq!(snapshot.count, 1);
         assert_eq!(snapshot.planes[0].msgs, 2);
+        assert!(!snapshot.planes[0].stale);
+    }
+
+    #[test]
+    fn marks_contacts_stale_after_eight_seconds_and_removes_after_sixty() {
+        let radar = RadarState::new();
+        let now = unix_seconds();
+
+        radar.record(contact("ABC123"), now - 9.0);
+        radar.record(contact("ABC123"), now - 9.0);
+        let snapshot = radar.snapshot();
+        assert_eq!(snapshot.count, 1);
+        assert!(snapshot.planes[0].stale);
+
+        radar.record(contact("ABC123"), now - 61.0);
+        assert_eq!(radar.snapshot().count, 0);
+    }
+
+    #[test]
+    fn restores_cached_callsign_and_squawk_after_reacquisition() {
+        let radar = RadarState::new();
+        let now = unix_seconds();
+        let mut first = contact("ABC123");
+        first.callsign = Some("TEST123".to_owned());
+        first.squawk = Some("1200".to_owned());
+
+        radar.record(first.clone(), now - 120.0);
+        radar.record(first, now - 119.9);
+        assert_eq!(radar.snapshot().count, 0);
+
+        radar.record(contact("ABC123"), now);
+        radar.record(contact("ABC123"), now + 0.1);
+        let snapshot = radar.snapshot();
+        assert_eq!(snapshot.count, 1);
+        assert_eq!(snapshot.planes[0].callsign.as_deref(), Some("TEST123"));
+        assert_eq!(snapshot.planes[0].squawk.as_deref(), Some("1200"));
+    }
+
+    #[test]
+    fn forgets_cached_identity_after_five_minutes() {
+        let radar = RadarState::new();
+        let now = unix_seconds();
+        let mut old = contact("ABC123");
+        old.callsign = Some("OLD123".to_owned());
+        old.squawk = Some("1200".to_owned());
+
+        radar.record(old.clone(), now - 360.0);
+        radar.record(old, now - 359.9);
+        assert_eq!(radar.snapshot().count, 0);
+
+        radar.record(contact("ABC123"), now);
+        radar.record(contact("ABC123"), now + 0.1);
+        let snapshot = radar.snapshot();
+        assert_eq!(snapshot.count, 1);
+        assert_eq!(snapshot.planes[0].callsign, None);
+        assert_eq!(snapshot.planes[0].squawk, None);
     }
 }

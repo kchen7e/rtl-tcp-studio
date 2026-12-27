@@ -17,6 +17,7 @@ use crate::{
     model::PlanesResponse,
     radio::{Modulation, RadioConfig, RadioSettings, RadioState, validate_radio_config},
     receiver::{ReceiverController, ReceiverStatus},
+    tracking,
 };
 
 type ApiError = (StatusCode, Json<Value>);
@@ -30,6 +31,7 @@ pub fn router(receiver: ReceiverController, catalogue: CatalogueState) -> Router
         .route("/api/planes", get(get_planes))
         .route("/api/health", get(health))
         .route("/api/receiver/status", get(get_status))
+        .route("/api/tracking/types", get(get_tracking_types))
         .route("/api/radio/tune", post(tune_radio))
         .route("/api/radio/modulation", post(set_radio_modulation))
         .route("/api/radio/settings", post(set_radio_settings))
@@ -52,6 +54,13 @@ async fn health() -> Json<Value> {
 
 async fn get_status(State(receiver): State<ReceiverController>) -> Json<ReceiverStatus> {
     Json(receiver.status())
+}
+
+async fn get_tracking_types(State(receiver): State<ReceiverController>) -> Json<Value> {
+    Json(json!({
+        "active": receiver.tracking_type().id,
+        "types": tracking::ALL_TRACKING_TYPES,
+    }))
 }
 
 async fn get_catalogue(
@@ -222,8 +231,35 @@ mod tests {
         let payload: Value = serde_json::from_slice(&body).unwrap();
 
         assert_eq!(payload["count"], 0);
-        assert_eq!(payload["window_mins"], 5);
+        assert_eq!(payload["active_secs"], 8);
+        assert_eq!(payload["expiry_secs"], 60);
+        assert_eq!(payload["identity_cache_secs"], 300);
         assert_eq!(payload["planes"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn tracking_types_endpoint_exposes_the_protocol_registry() {
+        let app = test_router(test_controller());
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/tracking/types")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), 200);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let payload: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["active"], "adsb_1090es");
+        assert_eq!(payload["types"].as_array().unwrap().len(), 5);
+        assert_eq!(payload["types"][0]["formats"], "DF17, DF18");
+        assert_eq!(payload["types"][0]["available"], true);
+        assert_eq!(payload["types"][1]["id"], "mode_s_standard");
+        assert_eq!(payload["types"][1]["available"], false);
+        assert!(payload["types"][0].get("protocol").is_none());
     }
 
     #[tokio::test]
