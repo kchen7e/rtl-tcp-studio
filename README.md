@@ -74,6 +74,12 @@ frequency. Switching to Radio or Spectrum pauses ADS-B reception. Returning to
 Flight restarts the 1090 MHz worker. Aircraft previously received remain in the
 30-minute window, but their ages continue to increase while the radar is paused.
 
+Only contacts with at least two received messages are shown. Single-message DF17
+frames are kept in memory for the window, so a second message promotes them to
+the table, but one-off pings and noise do not create ghost rows. The decoder
+currently accepts DF17 Extended Squitter only; legacy DF4/DF5/DF11 replies are
+not decoded.
+
 Supported demodulation modes are WFM, NFM, AM, USB, LSB, CW and analogue PM.
 Audio is mono 48 kHz PCM streamed over a WebSocket. Demodulation is analogue
 only: digital voice, RDS, FM stereo decoding and digital data modes are not
@@ -163,11 +169,11 @@ station is on air.
 ## API
 
 - `GET /api/health` returns `{"status":"ok"}`.
-- `GET /api/planes` returns the aircraft currently within the 30-minute window.
-  The response contains `count`, `window_mins`, and a `planes` array. Each plane
-  includes `icao`, `callsign`, `altitude`, `latitude`, `longitude`,
-  `groundspeed`, `track`, `msgs`, `first_seen`, `last_seen`, `trail`, and
-  `age_sec`.
+- `GET /api/planes` returns the aircraft currently within the 30-minute window
+  that have at least two messages. The response contains `count`,
+  `window_mins`, and a `planes` array. Each plane includes `icao`, `callsign`,
+  `altitude`, `latitude`, `longitude`, `groundspeed`, `track`, `msgs`,
+  `first_seen`, `last_seen`, `trail`, and `age_sec`.
 - `GET /api/receiver/status` returns the active receiver mode and radio settings.
 - `POST /api/radio/tune` accepts `frequency_hz` and `modulation`, switches to
   Radio mode and tunes the receiver.

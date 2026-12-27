@@ -7,8 +7,8 @@ use std::{
 use crate::{
     decoder::DecodedAdsb,
     model::{
-        POSITION_RADIUS_DEGREES, POSITION_TRAIL_EPSILON, Plane, PlanesResponse, REFERENCE_LAT,
-        REFERENCE_LON, StoredPlane, WINDOW_MINUTES, WINDOW_SECONDS,
+        MIN_VISIBLE_MESSAGES, POSITION_RADIUS_DEGREES, POSITION_TRAIL_EPSILON, Plane,
+        PlanesResponse, REFERENCE_LAT, REFERENCE_LON, StoredPlane, WINDOW_MINUTES, WINDOW_SECONDS,
     },
 };
 
@@ -86,6 +86,7 @@ impl RadarState {
 
         let mut snapshot: Vec<Plane> = planes
             .values()
+            .filter(|plane| plane.msgs >= MIN_VISIBLE_MESSAGES)
             .map(|plane| Plane::from_stored(plane, now))
             .collect();
         snapshot.sort_by(|a, b| b.last_seen.total_cmp(&a.last_seen));
@@ -103,4 +104,35 @@ pub fn unix_seconds() -> f64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs_f64()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn contact(icao: &str) -> DecodedAdsb {
+        DecodedAdsb {
+            icao: icao.to_owned(),
+            callsign: None,
+            altitude: None,
+            latitude: None,
+            longitude: None,
+            groundspeed: None,
+            track: None,
+        }
+    }
+
+    #[test]
+    fn hides_single_message_contacts_until_a_second_message_arrives() {
+        let radar = RadarState::new();
+        let now = unix_seconds();
+
+        radar.record(contact("ABC123"), now);
+        assert_eq!(radar.snapshot().count, 0);
+
+        radar.record(contact("ABC123"), now + 1.0);
+        let snapshot = radar.snapshot();
+        assert_eq!(snapshot.count, 1);
+        assert_eq!(snapshot.planes[0].msgs, 2);
+    }
 }

@@ -78,7 +78,7 @@ export function FlightModule() {
   }
 
   const statusMessage = hasLoaded
-    ? `Tracking ${planes.length} aircraft (30-minute rolling window)`
+    ? `Tracking ${planes.length} aircraft (2+ messages, 30-minute rolling window)`
     : 'Scanning 30-minute window…'
 
   return (

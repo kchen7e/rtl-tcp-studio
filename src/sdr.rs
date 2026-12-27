@@ -322,11 +322,12 @@ mod tests {
 
         let radar = RadarState::new();
         process_samples(&magnitudes, &radar);
+        process_samples(&magnitudes, &radar);
 
         let snapshot = radar.snapshot();
         assert_eq!(snapshot.count, 1);
         assert_eq!(snapshot.planes[0].icao, "4840D6");
         assert_eq!(snapshot.planes[0].callsign.as_deref(), Some("KLM1023"));
-        assert_eq!(snapshot.planes[0].msgs, 1);
+        assert_eq!(snapshot.planes[0].msgs, 2);
     }
 }
