@@ -61,6 +61,18 @@ impl TrackingType {
     }
 }
 
+impl std::fmt::Debug for TrackingType {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("TrackingType")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("formats", &self.formats)
+            .field("available", &self.available)
+            .finish_non_exhaustive()
+    }
+}
+
 pub static ADSB_1090ES: TrackingType = TrackingType {
     id: "adsb_1090es",
     name: "ADS-B (1090ES)",

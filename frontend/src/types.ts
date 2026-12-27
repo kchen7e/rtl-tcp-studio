@@ -42,10 +42,24 @@ export interface RadioSettings {
 
 export type ReceiverMode = 'radar' | 'radio'
 
+export interface TrackingTypeInfo {
+  id: string
+  name: string
+  formats: string
+  how_it_works: string
+  sends: string
+  frequency_hz: number | null
+  sample_rate_hz: number | null
+  manual_gain_tenths_db: number | null
+  available: boolean
+  unavailable_reason: string | null
+}
+
 export interface ReceiverStatus {
   mode: ReceiverMode
   radio: RadioConfig
   settings: RadioSettings
+  tracking: TrackingTypeInfo
   sdr_enabled: boolean
 }
 

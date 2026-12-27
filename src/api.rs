@@ -349,6 +349,9 @@ mod tests {
         assert_eq!(payload["sdr_enabled"], false);
         assert_eq!(payload["radio"]["frequency_hz"], 90_900_000);
         assert_eq!(payload["radio"]["modulation"], "wfm");
+        assert_eq!(payload["tracking"]["id"], "adsb_1090es");
+        assert_eq!(payload["tracking"]["name"], "ADS-B (1090ES)");
+        assert_eq!(payload["tracking"]["formats"], "DF17, DF18");
     }
 
     #[tokio::test]

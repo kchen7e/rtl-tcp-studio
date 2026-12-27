@@ -109,7 +109,8 @@ Legacy Mode-S DF4/DF5/DF11 replies are not decoded.
 The Flight header shows the receiver settings: 1,090 MHz, PPM (pulse-position
 modulation), 2.0 MSPS and 49.6 dB manual gain. The traffic table has an
 Imperial/Metric units toggle; metric shows altitude in metres and groundspeed
-in km/h (distance remains in km).
+in km/h (distance remains in km). Its badge and format list come from the
+active tracking type and currently show ADS-B (1090ES) with DF17/DF18.
 
 ## Tracking types and protocol registry
 
@@ -235,7 +236,8 @@ station is on air.
   `KeepAlive` comments keep idle connections from timing out.
 - `GET /api/tracking/types` returns the current tracking type and the
   tracking/protocol registry with availability and unavailable reasons.
-- `GET /api/receiver/status` returns the active receiver mode and radio settings.
+- `GET /api/receiver/status` returns the active receiver mode, radio settings
+  and active tracking type metadata.
 - `POST /api/radio/tune` accepts `frequency_hz` and `modulation`, switches to
   Radio mode and tunes the receiver.
 - `POST /api/radio/modulation` accepts `modulation` and changes only the software

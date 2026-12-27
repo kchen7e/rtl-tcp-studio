@@ -24,6 +24,7 @@ pub struct ReceiverStatus {
     pub mode: ReceiverMode,
     pub radio: RadioConfig,
     pub settings: RadioSettings,
+    pub tracking: &'static TrackingType,
     pub sdr_enabled: bool,
 }
 
@@ -82,6 +83,7 @@ impl ReceiverController {
             mode,
             radio: self.radio.config(),
             settings: self.radio.settings(),
+            tracking: self.tracking_type,
             sdr_enabled: self.sdr_enabled,
         }
     }

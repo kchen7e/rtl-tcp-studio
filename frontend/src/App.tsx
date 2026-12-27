@@ -48,7 +48,7 @@ const DEFAULT_RADIO_SETTINGS: RadioSettings = {
 }
 
 const FLIGHT_ADSB_DETAIL =
-  '1,090 MHz · PPM (pulse-position modulation) · 2.0 MSPS (megasamples per second) · manual gain 49.6 dB'
+  '1,090 MHz · PPM (pulse-position modulation) · 2.0 MSPS (megasamples per second) · manual gain 49.6 dB · DF17/DF18'
 
 type ModuleId = 'flight' | 'radio' | 'spectrum'
 
@@ -140,10 +140,12 @@ function App() {
   }
 
   const sdrEnabled = receiverStatus?.sdr_enabled ?? false
+  const flightTrackingLabel =
+    receiverStatus?.tracking.name ?? 'ADS-B (1090ES)'
   const headerStatus = switching
     ? 'Switching…'
     : activeModule === 'flight'
-      ? 'ADS-B mode'
+      ? `${flightTrackingLabel} mode`
       : `${getModulationOption(radioConfig.modulation).label} · ${formatFrequency(radioConfig.frequency_hz)}`
 
   return (
