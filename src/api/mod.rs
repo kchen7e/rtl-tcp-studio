@@ -22,7 +22,7 @@ use crate::{
     catalogue::{CatalogueQuery, CatalogueRefreshReport, CatalogueResponse, CatalogueState},
     flight::{model::PlanesResponse, tracking},
     radio::{Modulation, RadioConfig, RadioSettings, RadioState, validate_radio_config},
-    tuner::{ReceiverController, ReceiverStatus},
+    tuner::{TunerController, TunerStatus},
 };
 
 type ApiError = (StatusCode, Json<Value>);
@@ -31,7 +31,7 @@ fn api_error(status: StatusCode, message: impl Into<String>) -> ApiError {
     (status, Json(json!({ "error": message.into() })))
 }
 
-pub fn router(receiver: ReceiverController, catalogue: CatalogueState) -> Router {
+pub fn router(receiver: TunerController, catalogue: CatalogueState) -> Router {
     Router::new()
         .route("/api/planes", get(get_planes))
         .route("/api/planes/stream", get(planes_stream))
@@ -41,7 +41,7 @@ pub fn router(receiver: ReceiverController, catalogue: CatalogueState) -> Router
         .route("/api/radio/tune", post(tune_radio))
         .route("/api/radio/modulation", post(set_radio_modulation))
         .route("/api/radio/settings", post(set_radio_settings))
-        .route("/api/radar/activate", post(activate_radar))
+        .route("/api/radar/activate", post(activate_flight))
         .route("/api/radio/audio", get(radio_audio_socket))
         .route("/api/radio/spectrum", get(radio_spectrum_socket))
         .route("/api/catalogue", get(get_catalogue))
@@ -50,15 +50,15 @@ pub fn router(receiver: ReceiverController, catalogue: CatalogueState) -> Router
         .layer(Extension(catalogue))
 }
 
-async fn get_planes(State(receiver): State<ReceiverController>) -> Json<PlanesResponse> {
-    Json(receiver.radar().snapshot())
+async fn get_planes(State(receiver): State<TunerController>) -> Json<PlanesResponse> {
+    Json(receiver.flight().snapshot())
 }
 
 async fn planes_stream(
-    State(receiver): State<ReceiverController>,
+    State(receiver): State<TunerController>,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let stream = stream::unfold(
-        (receiver.radar(), true, receiver.subscribe_shutdown()),
+        (receiver.flight(), true, receiver.subscribe_shutdown()),
         |(radar, first, mut shutdown)| async move {
             if *shutdown.borrow() {
                 return None;
@@ -87,11 +87,11 @@ async fn health() -> Json<Value> {
     Json(json!({ "status": "ok" }))
 }
 
-async fn get_status(State(receiver): State<ReceiverController>) -> Json<ReceiverStatus> {
+async fn get_status(State(receiver): State<TunerController>) -> Json<TunerStatus> {
     Json(receiver.status())
 }
 
-async fn get_tracking_types(State(receiver): State<ReceiverController>) -> Json<Value> {
+async fn get_tracking_types(State(receiver): State<TunerController>) -> Json<Value> {
     Json(json!({
         "active": receiver.tracking_type().id,
         "types": tracking::ALL_TRACKING_TYPES,
@@ -122,9 +122,9 @@ async fn refresh_catalogue(
 }
 
 async fn tune_radio(
-    State(receiver): State<ReceiverController>,
+    State(receiver): State<TunerController>,
     Json(config): Json<RadioConfig>,
-) -> Result<Json<ReceiverStatus>, ApiError> {
+) -> Result<Json<TunerStatus>, ApiError> {
     validate_radio_config(&config)
         .map_err(|message| api_error(StatusCode::BAD_REQUEST, message))?;
 
@@ -140,9 +140,9 @@ struct ModulationRequest {
 }
 
 async fn set_radio_modulation(
-    State(receiver): State<ReceiverController>,
+    State(receiver): State<TunerController>,
     Json(request): Json<ModulationRequest>,
-) -> Result<Json<ReceiverStatus>, ApiError> {
+) -> Result<Json<TunerStatus>, ApiError> {
     receiver
         .set_modulation(request.modulation)
         .map(Json)
@@ -150,27 +150,27 @@ async fn set_radio_modulation(
 }
 
 async fn set_radio_settings(
-    State(receiver): State<ReceiverController>,
+    State(receiver): State<TunerController>,
     Json(settings): Json<RadioSettings>,
-) -> Result<Json<ReceiverStatus>, ApiError> {
+) -> Result<Json<TunerStatus>, ApiError> {
     receiver
         .set_settings(settings)
         .map(Json)
         .map_err(|message| api_error(StatusCode::CONFLICT, message))
 }
 
-async fn activate_radar(
-    State(receiver): State<ReceiverController>,
-) -> Result<Json<ReceiverStatus>, ApiError> {
+async fn activate_flight(
+    State(receiver): State<TunerController>,
+) -> Result<Json<TunerStatus>, ApiError> {
     receiver
-        .activate_radar()
+        .activate_flight()
         .map(Json)
         .map_err(|message| api_error(StatusCode::SERVICE_UNAVAILABLE, message))
 }
 
 async fn radio_audio_socket(
     websocket: WebSocketUpgrade,
-    State(receiver): State<ReceiverController>,
+    State(receiver): State<TunerController>,
 ) -> Response {
     let radio = receiver.radio();
     let shutdown = receiver.subscribe_shutdown();
@@ -181,7 +181,7 @@ async fn radio_audio_socket(
 
 async fn radio_spectrum_socket(
     websocket: WebSocketUpgrade,
-    State(receiver): State<ReceiverController>,
+    State(receiver): State<TunerController>,
 ) -> Response {
     let radio = receiver.radio();
     let shutdown = receiver.subscribe_shutdown();
@@ -258,12 +258,12 @@ mod tests {
 
     use super::*;
 
-    fn test_controller() -> ReceiverController {
+    fn test_controller() -> TunerController {
         let radio = RadioState::new(RadioConfig::default());
-        ReceiverController::new(RadarState::new(), radio, false, RadioConfig::default())
+        TunerController::new(RadarState::new(), radio, false, RadioConfig::default())
     }
 
-    fn test_router(controller: ReceiverController) -> Router {
+    fn test_router(controller: TunerController) -> Router {
         let catalogue = CatalogueState::open_in_memory().unwrap();
         router(controller, catalogue)
     }
