@@ -49,9 +49,11 @@ export function OtherContactsTable({
             <TableHead className={`${HEAD_CLASS} text-right`}>
               Alt ({metric ? 'm' : 'ft'})
             </TableHead>
-            <TableHead className={`${HEAD_CLASS} text-right`}>Spd</TableHead>
+            <TableHead className={`${HEAD_CLASS} text-right`}>
+              Spd ({metric ? 'km/h' : 'kt'})
+            </TableHead>
             <TableHead className={`${HEAD_CLASS} text-right`}>Squawk</TableHead>
-            <TableHead className={`${HEAD_CLASS} text-right`}>Seen</TableHead>
+            <TableHead className={`${HEAD_CLASS} text-right`}>Seen (s)</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -77,14 +79,16 @@ export function OtherContactsTable({
               </TableCell>
               <TableCell className={`${CELL_CLASS} text-right`}>
                 {plane.groundspeed != null
-                  ? `${metric ? Math.round(plane.groundspeed * 1.852) : plane.groundspeed} ${metric ? 'km/h' : 'kt'}`
+                  ? metric
+                    ? Math.round(plane.groundspeed * 1.852)
+                    : plane.groundspeed
                   : '-'}
               </TableCell>
               <TableCell className={`${CELL_CLASS} text-right font-mono`}>
                 {plane.squawk ?? '-'}
               </TableCell>
               <TableCell className={`${CELL_CLASS} text-right`}>
-                {plane.age_sec}s
+                {plane.age_sec}
               </TableCell>
             </TableRow>
           ))}

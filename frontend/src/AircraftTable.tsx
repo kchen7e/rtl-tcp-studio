@@ -69,13 +69,13 @@ export function AircraftTable({
               Alt ({metric ? 'm' : 'ft'})
             </TableHead>
             <TableHead className={`${HEAD_CLASS} hidden text-right sm:table-cell`}>
-              Spd
+              Spd ({metric ? 'km/h' : 'kt'})
             </TableHead>
             <TableHead className={`${HEAD_CLASS} hidden text-right sm:table-cell`}>
               Hdg
             </TableHead>
-            <TableHead className={`${HEAD_CLASS} text-right`}>Dist</TableHead>
-            <TableHead className={`${HEAD_CLASS} text-right`}>Seen</TableHead>
+            <TableHead className={`${HEAD_CLASS} text-right`}>Dist (km)</TableHead>
+            <TableHead className={`${HEAD_CLASS} text-right`}>Seen (s)</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -83,7 +83,7 @@ export function AircraftTable({
             const isSelected = plane.icao === selectedIcao
             const distanceText =
               plane.latitude != null && plane.longitude != null
-                ? `${toKilometres(plane.latitude, plane.longitude).distance.toFixed(1)} km`
+                ? toKilometres(plane.latitude, plane.longitude).distance.toFixed(1)
                 : '-'
 
             return (
@@ -126,7 +126,9 @@ export function AircraftTable({
                   className={`${CELL_CLASS} hidden text-right sm:table-cell`}
                 >
                   {plane.groundspeed != null
-                    ? `${metric ? Math.round(plane.groundspeed * 1.852) : plane.groundspeed} ${metric ? 'km/h' : 'kt'}`
+                    ? metric
+                      ? Math.round(plane.groundspeed * 1.852)
+                      : plane.groundspeed
                     : '-'}
                 </TableCell>
                 <TableCell
@@ -138,7 +140,7 @@ export function AircraftTable({
                   {distanceText}
                 </TableCell>
                 <TableCell className={`${CELL_CLASS} text-right`}>
-                  {plane.age_sec}s
+                  {plane.age_sec}
                 </TableCell>
               </TableRow>
             )
