@@ -105,9 +105,6 @@ export function MaritimeModule({
   ).length
   const radarPlot = vesselRadarPlot(vessels, selectedMmsi)
   const references = useMemo(() => maritimeReferences(observer), [observer])
-  const hasPositioned = vessels.some(
-    (vessel) => vessel.latitude != null && vessel.longitude != null,
-  )
   const selectedVessel =
     selectedMmsi != null
       ? (vessels.find((vessel) => vessel.mmsi === selectedMmsi) ?? null)
@@ -209,16 +206,6 @@ export function MaritimeModule({
               </SelectContent>
             </Select>
           </div>
-
-          {!hasPositioned && (
-            <div className="pointer-events-none absolute inset-0 grid place-items-center px-6 text-center text-xs leading-relaxed text-muted-foreground">
-              <p>
-                {snapshot
-                  ? 'No positioned AIS contacts yet. Only contacts reporting a valid position appear here.'
-                  : 'Listening for AIS…'}
-              </p>
-            </div>
-          )}
 
           <div className="pointer-events-none absolute bottom-3 left-3 hidden items-center gap-3 rounded-md border border-border/70 bg-[#070d19]/85 px-2 py-1 text-[10px] text-muted-foreground sm:flex">
             <span className="flex items-center gap-1.5">
