@@ -29,7 +29,7 @@ pub struct WorkerGuard {
 }
 
 impl WorkerGuard {
-    pub fn start(tracker: VesselTracker) -> Self {
+    pub fn start(tracker: VesselTracker, rtl_supervisor: rtl_tcp::RtlTcpSupervisor) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let connection = Arc::new(Mutex::new(None));
 
@@ -38,7 +38,8 @@ impl WorkerGuard {
         let thread = thread::Builder::new()
             .name("maritime-worker".to_owned())
             .spawn(move || {
-                if let Err(error) = run_maritime_worker(&tracker, &thread_stop, &thread_connection)
+                if let Err(error) =
+                    run_maritime_worker(&tracker, &thread_stop, &thread_connection, &rtl_supervisor)
                     && !thread_stop.load(Ordering::Relaxed)
                 {
                     eprintln!("Maritime worker stopped: {error}");
@@ -82,19 +83,18 @@ fn run_maritime_worker(
     tracker: &VesselTracker,
     stop: &AtomicBool,
     connection: &Mutex<Option<TcpStream>>,
+    rtl_supervisor: &rtl_tcp::RtlTcpSupervisor,
 ) -> Result<(), String> {
-    let process = rtl_tcp::RtlTcpProcess::start()
-        .map_err(|error| format!("could not start rtl_tcp: {error}"))?;
-
-    let result = (|| {
+    (|| {
+        if stop.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        rtl_supervisor.ensure_started()?;
         if stop.load(Ordering::Relaxed) {
             return Ok(());
         }
         receive_samples(tracker, stop, connection)
-    })();
-
-    drop(process);
-    result
+    })()
 }
 
 fn receive_samples(

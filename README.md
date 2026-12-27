@@ -41,12 +41,19 @@ cargo run --release
 Open <http://127.0.0.1:8000>. Vite has already emitted `frontend/dist`; Axum
 serves those files directly, so no Node process is needed at runtime.
 
-The backend launches `rtl_tcp` on startup and stops it on shutdown. Flight mode
-requests 2.0 MSPS (megasamples per second) at 1,090 MHz with manual gain set to
-49.6 dB. Maritime mode requests 2.4 MSPS centred at 162.000 MHz with automatic
-gain to receive both AIS channels. Radio and Spectrum use 1.2 MSPS with
-automatic gain by default; tuner gain can be switched to a manual step in the
-reception settings.
+The backend owns one `rtl_tcp` process. It starts it when the first SDR worker
+needs the hardware, waits for its TCP listener to become ready, keeps the same
+process alive across Flight, Maritime and Radio profile switches, and stops it
+on shutdown. Workers only connect over localhost TCP and retune the shared
+process; switching profiles does not kill or respawn `rtl_tcp`. If port 1234 or
+the dongle is already in use, the worker reports a startup failure rather than
+killing an unrelated process.
+
+Flight mode requests 2.0 MSPS (megasamples per second) at 1,090 MHz with manual
+gain set to 49.6 dB. Maritime mode requests 2.4 MSPS centred at 162.000 MHz with
+automatic gain to receive both AIS channels. Radio and Spectrum use 1.2 MSPS
+with automatic gain by default; tuner gain can be switched to a manual step in
+the reception settings.
 
 To try the UI or API without an SDR receiver:
 

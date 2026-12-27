@@ -11,6 +11,7 @@ use crate::{
         tracking::{self, TrackingType},
         worker,
     },
+    hardware::rtl_tcp::RtlTcpSupervisor,
     maritime::{tracker::VesselTracker, worker as maritime_worker},
     radio::{
         Modulation, RadioConfig, RadioSettings, RadioState, RadioWorkerGuard,
@@ -48,6 +49,7 @@ pub struct TunerController {
     flight: FlightTracker,
     maritime: VesselTracker,
     radio: RadioState,
+    rtl_supervisor: RtlTcpSupervisor,
     sdr_enabled: bool,
     tracking_type: &'static TrackingType,
     shutdown: watch::Sender<bool>,
@@ -63,8 +65,10 @@ impl TunerController {
         let tracking_type = tracking::default_tracking_type();
         let (shutdown, _) = watch::channel(false);
         let maritime = VesselTracker::new();
-        let flight_worker =
-            sdr_enabled.then(|| worker::WorkerGuard::start(radar.clone(), tracking_type));
+        let rtl_supervisor = RtlTcpSupervisor::new();
+        let flight_worker = sdr_enabled.then(|| {
+            worker::WorkerGuard::start(radar.clone(), tracking_type, rtl_supervisor.clone())
+        });
         let inner = ControllerInner {
             mode: TunerMode::Radar,
             flight_worker,
@@ -81,6 +85,7 @@ impl TunerController {
             flight: radar,
             maritime,
             radio,
+            rtl_supervisor,
             sdr_enabled,
             tracking_type,
             shutdown,
@@ -165,6 +170,7 @@ impl TunerController {
                 self.radio.clone(),
                 config,
                 settings,
+                self.rtl_supervisor.clone(),
             ));
         }
         inner.mode = TunerMode::Radio;
@@ -232,6 +238,7 @@ impl TunerController {
             inner.flight_worker = Some(worker::WorkerGuard::start(
                 self.flight.clone(),
                 self.tracking_type,
+                self.rtl_supervisor.clone(),
             ));
         }
         inner.mode = TunerMode::Radar;
@@ -255,8 +262,10 @@ impl TunerController {
             if let Some(worker) = inner.maritime_worker.take() {
                 worker.stop();
             }
-            inner.maritime_worker =
-                Some(maritime_worker::WorkerGuard::start(self.maritime.clone()));
+            inner.maritime_worker = Some(maritime_worker::WorkerGuard::start(
+                self.maritime.clone(),
+                self.rtl_supervisor.clone(),
+            ));
         }
         inner.mode = TunerMode::Maritime;
 
@@ -276,5 +285,6 @@ impl TunerController {
         drop(flight_worker);
         drop(maritime_worker);
         drop(radio_worker);
+        self.rtl_supervisor.stop();
     }
 }

@@ -33,6 +33,7 @@ impl RadioWorkerGuard {
         state: RadioState,
         initial_config: RadioConfig,
         initial_settings: RadioSettings,
+        rtl_supervisor: rtl_tcp::RtlTcpSupervisor,
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let connection = Arc::new(Mutex::new(None));
@@ -51,6 +52,7 @@ impl RadioWorkerGuard {
                     command_rx,
                     initial_config,
                     initial_settings,
+                    rtl_supervisor,
                 ) && !thread_stop.load(Ordering::Relaxed)
                 {
                     eprintln!("Radio worker stopped: {error}");
@@ -102,11 +104,13 @@ fn run_radio_worker(
     command_rx: Receiver<RadioUpdate>,
     initial_config: RadioConfig,
     initial_settings: RadioSettings,
+    rtl_supervisor: rtl_tcp::RtlTcpSupervisor,
 ) -> Result<(), String> {
-    let process = rtl_tcp::RtlTcpProcess::start()
-        .map_err(|error| format!("could not start rtl_tcp: {error}"))?;
-
-    let result = (|| {
+    (|| {
+        if stop.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        rtl_supervisor.ensure_started()?;
         if stop.load(Ordering::Relaxed) {
             return Ok(());
         }
@@ -118,10 +122,7 @@ fn run_radio_worker(
             initial_config,
             initial_settings,
         )
-    })();
-
-    drop(process);
-    result
+    })()
 }
 
 fn receive_radio_samples(

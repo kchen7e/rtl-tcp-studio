@@ -24,7 +24,11 @@ pub struct WorkerGuard {
 }
 
 impl WorkerGuard {
-    pub fn start(radar: FlightTracker, tracking_type: &'static TrackingType) -> Self {
+    pub fn start(
+        radar: FlightTracker,
+        tracking_type: &'static TrackingType,
+        rtl_supervisor: rtl_tcp::RtlTcpSupervisor,
+    ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let connection = Arc::new(Mutex::new(None));
 
@@ -33,8 +37,13 @@ impl WorkerGuard {
         let thread = thread::Builder::new()
             .name("sdr-worker".to_owned())
             .spawn(move || {
-                if let Err(error) = run_sdr(&radar, &thread_stop, &thread_connection, tracking_type)
-                    && !thread_stop.load(Ordering::Relaxed)
+                if let Err(error) = run_sdr(
+                    &radar,
+                    &thread_stop,
+                    &thread_connection,
+                    tracking_type,
+                    &rtl_supervisor,
+                ) && !thread_stop.load(Ordering::Relaxed)
                 {
                     eprintln!("SDR worker stopped: {error}");
                 }
@@ -78,19 +87,18 @@ fn run_sdr(
     stop: &AtomicBool,
     connection: &Mutex<Option<TcpStream>>,
     tracking_type: &'static TrackingType,
+    rtl_supervisor: &rtl_tcp::RtlTcpSupervisor,
 ) -> Result<(), String> {
-    let process = rtl_tcp::RtlTcpProcess::start()
-        .map_err(|error| format!("could not start rtl_tcp: {error}"))?;
-
-    let result = (|| {
+    (|| {
+        if stop.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        rtl_supervisor.ensure_started()?;
         if stop.load(Ordering::Relaxed) {
             return Ok(());
         }
         receive_samples(radar, stop, connection, tracking_type)
-    })();
-
-    drop(process);
-    result
+    })()
 }
 
 fn receive_samples(
