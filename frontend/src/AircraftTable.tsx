@@ -37,7 +37,7 @@ export function AircraftTable({
   if (!hasLoaded && planes.length === 0) {
     return (
       <div
-        className="flex flex-col gap-2"
+        className="flex shrink-0 flex-col gap-2"
         aria-busy="true"
         aria-label="Loading aircraft"
       >
@@ -50,7 +50,7 @@ export function AircraftTable({
 
   if (planes.length === 0) {
     return (
-      <div className="flex min-h-32 flex-col items-center justify-center rounded-lg border border-dashed border-border px-4 py-8 text-center">
+      <div className="flex min-h-32 shrink-0 flex-col items-center justify-center rounded-lg border border-dashed border-border px-4 py-8 text-center">
         <p className="text-sm font-medium">{emptyTitle}</p>
         <p className="mt-1 text-xs text-muted-foreground">
           {emptyDescription}
@@ -60,7 +60,7 @@ export function AircraftTable({
   }
 
   return (
-    <div className="min-h-0">
+    <div className="shrink-0">
       <Table className="text-xs">
         <TableHeader>
           <TableRow className="border-border hover:bg-transparent">

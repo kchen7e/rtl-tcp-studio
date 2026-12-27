@@ -112,6 +112,11 @@ These replies have no position, so they add altitude/squawk to an existing
 aircraft or appear in the **Other contacts** table below Traffic. The radar only
 plots aircraft with a position.
 
+DF4/DF5/DF20/DF21 address/parity replies do not have an ordinary CRC check, so
+their derived ICAO is only allowed to update an address already confirmed by
+ADS-B/DF11 or still present in the identity cache. This prevents noise from
+creating hundreds of phantom Mode S contacts.
+
 The Flight header shows the active 1,090 MHz profile. Its info icon reveals the
 receiver details on hover or keyboard focus: 1,090 MHz, PPM (pulse-position
 modulation), 2.0 MSPS, 49.6 dB manual gain, ADS-B DF17/DF18 and Mode S

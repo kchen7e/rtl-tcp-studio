@@ -47,6 +47,12 @@ impl RadarState {
         let mut planes = self.lock_planes();
         let mut identity_cache = self.lock_identity_cache();
         identity_cache.retain(|_, identity| now - identity.last_seen <= IDENTITY_CACHE_SECONDS);
+        if !decoded.address_verified
+            && !identity_cache.contains_key(&decoded.icao)
+            && !planes.contains_key(&decoded.icao)
+        {
+            return;
+        }
         let cached_identity = identity_cache.get(&decoded.icao).cloned();
 
         let plane = planes.entry(decoded.icao.clone()).or_insert_with(|| {
@@ -162,6 +168,7 @@ mod tests {
             groundspeed: None,
             track: None,
             squawk: None,
+            address_verified: true,
         }
     }
 
@@ -213,6 +220,25 @@ mod tests {
         assert_eq!(snapshot.count, 1);
         assert_eq!(snapshot.planes[0].callsign.as_deref(), Some("TEST123"));
         assert_eq!(snapshot.planes[0].squawk.as_deref(), Some("1200"));
+    }
+
+    #[test]
+    fn ignores_unverified_mode_s_addresses_until_a_crc_protected_message_plants_them() {
+        let radar = RadarState::new();
+        let now = unix_seconds();
+        let mut parity_only = contact("ABC123");
+        parity_only.address_verified = false;
+        parity_only.altitude = Some(12000);
+
+        radar.record(parity_only.clone(), now);
+        radar.record(parity_only.clone(), now + 0.1);
+        assert_eq!(radar.snapshot().count, 0);
+
+        radar.record(contact("ABC123"), now + 0.2);
+        radar.record(parity_only, now + 0.3);
+        let snapshot = radar.snapshot();
+        assert_eq!(snapshot.count, 1);
+        assert_eq!(snapshot.planes[0].altitude, Some(12000));
     }
 
     #[test]

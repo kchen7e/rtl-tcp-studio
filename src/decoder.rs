@@ -20,6 +20,10 @@ pub struct DecodedAdsb {
     pub groundspeed: Option<i32>,
     pub track: Option<f64>,
     pub squawk: Option<String>,
+    /// Whether the ICAO address was protected by a real CRC. Mode S address/
+    /// parity replies (DF4/5/20/21) only derive a candidate address from CRC
+    /// and must not create a new aircraft by themselves.
+    pub address_verified: bool,
 }
 
 impl DecodedAdsb {
@@ -33,6 +37,7 @@ impl DecodedAdsb {
             groundspeed: None,
             track: None,
             squawk: None,
+            address_verified: false,
         }
     }
 }
@@ -56,6 +61,7 @@ pub fn decode_adsb_frame(frame_bits: u128) -> Option<DecodedAdsb> {
     };
 
     let mut decoded = DecodedAdsb::new(format!("{icao:06X}"));
+    decoded.address_verified = true;
 
     match message_element {
         ME::BDS05 { inner, .. } => {
@@ -124,7 +130,9 @@ pub fn decode_mode_s_frame(frame_bits: u128, bit_len: usize) -> Option<DecodedAd
             ) {
                 return None;
             }
-            DecodedAdsb::new(format!("{:06X}", icao.0))
+            let mut decoded = DecodedAdsb::new(format!("{:06X}", icao.0));
+            decoded.address_verified = true;
+            decoded
         }
         DF::CommBAltitudeReply { ac, ap, bds, .. } => {
             let mut decoded = DecodedAdsb::new(format!("{:06X}", ap.0));
@@ -264,6 +272,7 @@ mod tests {
             .expect("DF4 altitude reply should decode");
         assert_eq!(altitude.icao, "4CA7E8");
         assert_eq!(altitude.altitude, Some(36000));
+        assert!(!altitude.address_verified);
 
         let identity = decode_mode_s_frame(bits("2A00516D492B80"), 56)
             .expect("DF5 identity reply should decode");
@@ -277,6 +286,7 @@ mod tests {
             .expect("DF11 all-call reply should decode");
         assert_eq!(all_call.icao, "48AE83");
         assert_eq!(all_call.callsign, None);
+        assert!(all_call.address_verified);
 
         let comm_b = decode_mode_s_frame(bits("A0001838201584F23468207CDFA5"), 112)
             .expect("DF20 Comm-B altitude reply should decode");
