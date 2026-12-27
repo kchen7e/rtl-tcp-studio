@@ -1,6 +1,7 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::Serialize;
+use tokio::sync::watch;
 
 use crate::{
     radar::RadarState,
@@ -41,6 +42,7 @@ pub struct ReceiverController {
     radio: RadioState,
     sdr_enabled: bool,
     tracking_type: &'static TrackingType,
+    shutdown: watch::Sender<bool>,
 }
 
 impl ReceiverController {
@@ -51,6 +53,7 @@ impl ReceiverController {
         initial_radio_config: RadioConfig,
     ) -> Self {
         let tracking_type = tracking::default_tracking_type();
+        let (shutdown, _) = watch::channel(false);
         let radar_worker =
             sdr_enabled.then(|| sdr::WorkerGuard::start(radar.clone(), tracking_type));
         let inner = ControllerInner {
@@ -69,6 +72,7 @@ impl ReceiverController {
             radio,
             sdr_enabled,
             tracking_type,
+            shutdown,
         }
     }
 
@@ -103,6 +107,10 @@ impl ReceiverController {
 
     pub fn tracking_type(&self) -> &'static TrackingType {
         self.tracking_type
+    }
+
+    pub fn subscribe_shutdown(&self) -> watch::Receiver<bool> {
+        self.shutdown.subscribe()
     }
 
     pub fn activate_radio(&self, config: RadioConfig) -> Result<ReceiverStatus, String> {
@@ -205,6 +213,7 @@ impl ReceiverController {
     }
 
     pub fn shutdown(&self) {
+        self.shutdown.send_replace(true);
         let (radar_worker, radio_worker) = {
             let mut inner = self.lock_inner();
             (inner.radar_worker.take(), inner.radio_worker.take())

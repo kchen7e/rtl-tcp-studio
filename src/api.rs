@@ -16,7 +16,7 @@ use axum::{
 use futures_util::{Stream, stream};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 use crate::{
     catalogue::{CatalogueQuery, CatalogueRefreshReport, CatalogueResponse, CatalogueState},
@@ -58,17 +58,28 @@ async fn get_planes(State(receiver): State<ReceiverController>) -> Json<PlanesRe
 async fn planes_stream(
     State(receiver): State<ReceiverController>,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    let stream = stream::unfold((receiver.radar(), true), |(radar, first)| async move {
-        if !first {
-            tokio::time::sleep(Duration::from_secs(1)).await;
-        }
-        let snapshot = radar.snapshot();
-        let event = Event::default()
-            .retry(Duration::from_secs(1))
-            .json_data(&snapshot)
-            .unwrap_or_else(|_| Event::default().comment("aircraft snapshot could not be encoded"));
-        Some((Ok::<_, Infallible>(event), (radar, false)))
-    });
+    let stream = stream::unfold(
+        (receiver.radar(), true, receiver.subscribe_shutdown()),
+        |(radar, first, mut shutdown)| async move {
+            if *shutdown.borrow() {
+                return None;
+            }
+            if !first {
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+                    _ = shutdown.changed() => return None,
+                }
+            }
+            let snapshot = radar.snapshot();
+            let event = Event::default()
+                .retry(Duration::from_secs(1))
+                .json_data(&snapshot)
+                .unwrap_or_else(|_| {
+                    Event::default().comment("aircraft snapshot could not be encoded")
+                });
+            Some((Ok::<_, Infallible>(event), (radar, false, shutdown)))
+        },
+    );
 
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
@@ -162,8 +173,10 @@ async fn radio_audio_socket(
     websocket: WebSocketUpgrade,
     State(receiver): State<ReceiverController>,
 ) -> Response {
+    let radio = receiver.radio();
+    let shutdown = receiver.subscribe_shutdown();
     websocket
-        .on_upgrade(move |socket| stream_radio_audio(socket, receiver.radio()))
+        .on_upgrade(move |socket| stream_radio_audio(socket, radio, shutdown))
         .into_response()
 }
 
@@ -171,16 +184,24 @@ async fn radio_spectrum_socket(
     websocket: WebSocketUpgrade,
     State(receiver): State<ReceiverController>,
 ) -> Response {
+    let radio = receiver.radio();
+    let shutdown = receiver.subscribe_shutdown();
     websocket
-        .on_upgrade(move |socket| stream_radio_spectrum(socket, receiver.radio()))
+        .on_upgrade(move |socket| stream_radio_spectrum(socket, radio, shutdown))
         .into_response()
 }
 
-async fn stream_radio_audio(mut socket: WebSocket, radio: RadioState) {
+async fn stream_radio_audio(
+    mut socket: WebSocket,
+    radio: RadioState,
+    mut shutdown: watch::Receiver<bool>,
+) {
     let mut frames = radio.subscribe_audio();
 
-    loop {
-        match frames.recv().await {
+    while !*shutdown.borrow() {
+        tokio::select! {
+            _ = shutdown.changed() => break,
+            result = frames.recv() => match result {
             Ok(bytes) => {
                 if socket
                     .send(Message::Binary(bytes.as_ref().clone().into()))
@@ -192,15 +213,23 @@ async fn stream_radio_audio(mut socket: WebSocket, radio: RadioState) {
             }
             Err(broadcast::error::RecvError::Lagged(_)) => continue,
             Err(broadcast::error::RecvError::Closed) => break,
+            },
         }
     }
+    let _ = socket.send(Message::Close(None)).await;
 }
 
-async fn stream_radio_spectrum(mut socket: WebSocket, radio: RadioState) {
+async fn stream_radio_spectrum(
+    mut socket: WebSocket,
+    radio: RadioState,
+    mut shutdown: watch::Receiver<bool>,
+) {
     let mut frames = radio.subscribe_spectrum();
 
-    loop {
-        match frames.recv().await {
+    while !*shutdown.borrow() {
+        tokio::select! {
+            _ = shutdown.changed() => break,
+            result = frames.recv() => match result {
             Ok(frame) => {
                 let Ok(text) = serde_json::to_string(frame.as_ref()) else {
                     break;
@@ -211,8 +240,10 @@ async fn stream_radio_spectrum(mut socket: WebSocket, radio: RadioState) {
             }
             Err(broadcast::error::RecvError::Lagged(_)) => continue,
             Err(broadcast::error::RecvError::Closed) => break,
+            },
         }
     }
+    let _ = socket.send(Message::Close(None)).await;
 }
 
 #[cfg(test)]
@@ -264,7 +295,8 @@ mod tests {
 
     #[tokio::test]
     async fn planes_stream_sends_an_immediate_snapshot_event() {
-        let app = test_router(test_controller());
+        let controller = test_controller();
+        let app = test_router(controller.clone());
         let response = app
             .oneshot(
                 Request::builder()
@@ -301,6 +333,15 @@ mod tests {
         assert_eq!(payload["count"], 0);
         assert_eq!(payload["active_secs"], 8);
         assert_eq!(payload["expiry_secs"], 60);
+
+        controller.shutdown();
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while let Some(frame) = body.frame().await {
+                frame.expect("the stream should end cleanly after shutdown");
+            }
+        })
+        .await;
+        assert!(ended.is_ok(), "the SSE stream should close after shutdown");
     }
 
     #[tokio::test]

@@ -57,7 +57,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Radar server listening at http://{listening_address}");
 
     let server_result = axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(shutdown_signal(receiver.clone()))
         .await;
 
     receiver.shutdown();
@@ -66,6 +66,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-async fn shutdown_signal() {
+async fn shutdown_signal(receiver: ReceiverController) {
     let _ = tokio::signal::ctrl_c().await;
+    receiver.shutdown();
 }
