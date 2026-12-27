@@ -8,7 +8,12 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-use crate::hardware::rtl_tcp::{RtlTcpSession, SampleReader, SampleStream};
+use tracing::debug;
+
+use crate::{
+    hardware::rtl_tcp::{RtlTcpSession, SampleReader, SampleStream},
+    tuner::ReceiverIssueReporter,
+};
 
 use super::{RadioState, dsp::*, model::*};
 
@@ -33,6 +38,7 @@ impl RadioWorkerGuard {
         initial_settings: RadioSettings,
         samples: SampleStream,
         rtl_session: RtlTcpSession,
+        reporter: ReceiverIssueReporter,
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let (command_tx, command_rx) = mpsc::channel();
@@ -53,7 +59,7 @@ impl RadioWorkerGuard {
                     rtl_session,
                 ) && !thread_stop.load(Ordering::Relaxed)
                 {
-                    eprintln!("Radio worker stopped: {error}");
+                    reporter.error("radio-worker", error);
                 }
             })
             .expect("failed to start the radio worker thread");
@@ -120,7 +126,8 @@ fn receive_radio_samples(
     initial_settings: RadioSettings,
     rtl_session: &RtlTcpSession,
 ) -> Result<(), String> {
-    println!(
+    debug!(
+        target: "rtl_adsb::radio",
         "📻 Radio receiver active on {:.3} MHz ({:?})",
         initial_config.frequency_hz as f64 / 1_000_000.0,
         initial_config.modulation
@@ -160,6 +167,13 @@ fn receive_radio_samples(
         if let Some(next_update) = latest_update {
             let next_config = next_update.config;
             let next_settings = next_update.settings;
+            debug!(
+                target: "rtl_adsb::radio",
+                frequency_hz = next_config.frequency_hz,
+                modulation = ?next_config.modulation,
+                gain_tenths_db = ?next_settings.gain_tenths_db,
+                "applying radio update"
+            );
             if next_config.frequency_hz != config.frequency_hz {
                 rtl_session.set_frequency(next_config.frequency_hz as u32)?;
             }

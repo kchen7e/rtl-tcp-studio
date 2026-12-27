@@ -7,12 +7,15 @@ use std::{
     thread::{self, JoinHandle},
 };
 
+use tracing::debug;
+
 use crate::{
     flight::{
         tracker::FlightTracker,
         tracking::{self, Signal, TrackingType},
     },
     hardware::rtl_tcp::{SampleReader, SampleStream},
+    tuner::ReceiverIssueReporter,
 };
 
 const READ_CHUNK_BYTES: usize = 262_144;
@@ -28,6 +31,7 @@ impl WorkerGuard {
         radar: FlightTracker,
         tracking_type: &'static TrackingType,
         samples: SampleStream,
+        reporter: ReceiverIssueReporter,
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
 
@@ -39,7 +43,7 @@ impl WorkerGuard {
                 if let Err(error) = run_sdr(&radar, &thread_stop, tracking_type, reader)
                     && !thread_stop.load(Ordering::Relaxed)
                 {
-                    eprintln!("SDR worker stopped: {error}");
+                    reporter.error("flight-worker", error);
                 }
             })
             .expect("failed to start the SDR worker thread");
@@ -88,7 +92,8 @@ fn run_sdr(
         .protocol()
         .ok_or_else(|| format!("{} is not available", tracking_type.name))?;
 
-    println!(
+    debug!(
+        target: "rtl_adsb::flight",
         "📡 {} receiver active at {:.3} MHz -> http://127.0.0.1:8000",
         tracking_type.name,
         frequency_hz as f64 / 1_000_000.0

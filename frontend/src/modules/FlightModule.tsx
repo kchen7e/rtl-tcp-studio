@@ -18,9 +18,10 @@ import {
 import { AircraftTable } from '../AircraftTable'
 import { OtherContactsTable } from '../OtherContactsTable'
 import { RadarCanvas } from '../RadarCanvas'
+import { ReceiverNotice } from '../ReceiverNotice'
 import { aircraftRadarPlot } from '../flight-radar'
 import { LANDMARKS } from '../radar-geometry'
-import type { Plane, PlanesResponse, UnitSystem } from '../types'
+import type { Plane, PlanesResponse, ReceiverIssue, UnitSystem } from '../types'
 
 const RANGE_OPTIONS_KM = [25, 50, 100, 200]
 
@@ -32,6 +33,7 @@ export function FlightModule() {
   const [planes, setPlanes] = useState<Plane[]>([])
   const [hasLoaded, setHasLoaded] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [receiverIssue, setReceiverIssue] = useState<ReceiverIssue | null>(null)
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
   const [selectedIcao, setSelectedIcao] = useState<string | null>(null)
   const [rangeKm, setRangeKm] = useState(50)
@@ -56,6 +58,7 @@ export function FlightModule() {
       try {
         const data = JSON.parse(event.data) as PlanesResponse
         setPlanes(data.planes)
+        setReceiverIssue(data.receiver?.issue ?? null)
         setHasLoaded(true)
         setErrorMessage(null)
         setLastUpdated(new Date())
@@ -143,6 +146,7 @@ export function FlightModule() {
       </section>
 
       <aside className="flex min-h-0 flex-col overflow-y-auto border-t border-border bg-card p-3.5 max-lg:overflow-visible max-sm:p-3 lg:border-t-0 lg:border-l">
+        <ReceiverNotice issue={receiverIssue} className="mb-2.5" />
         <div className="mb-2.5 flex items-start justify-between gap-3">
           <div>
             <h2 className="text-base leading-tight font-medium text-primary">Traffic</h2>

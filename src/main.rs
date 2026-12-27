@@ -8,9 +8,11 @@ mod maritime;
 mod radio;
 mod tuner;
 
-use std::{env, net::SocketAddr, path::PathBuf};
+use std::{env, io::IsTerminal, net::SocketAddr, path::PathBuf};
 
 use tower_http::services::ServeDir;
+use tracing::{info, warn};
+use tracing_subscriber::EnvFilter;
 
 use crate::{
     catalogue::CatalogueState,
@@ -21,6 +23,15 @@ use crate::{
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let filter =
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info,rtl_adsb=debug"));
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .with_ansi(std::io::stderr().is_terminal())
+        .compact()
+        .init();
+
     let address: SocketAddr = env::var("RADAR_ADDR")
         .unwrap_or_else(|_| "127.0.0.1:8000".to_owned())
         .parse()?;
@@ -30,9 +41,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let index_file = web_directory.join("index.html");
 
     if !index_file.is_file() {
-        eprintln!(
-            "Frontend bundle not found at {}. Run `pnpm run build` in frontend/.",
-            index_file.display()
+        warn!(
+            target: "rtl_adsb",
+            path = %index_file.display(),
+            "frontend bundle not found; run `pnpm run build` in frontend/"
         );
     }
 
@@ -51,7 +63,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let listener = tokio::net::TcpListener::bind(address).await?;
     let listening_address = listener.local_addr()?;
-    println!("Radar server listening at http://{listening_address}");
+    info!(target: "rtl_adsb", address = %listening_address, "radar server listening");
 
     let server_result = axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal(tuner.clone()))
@@ -65,5 +77,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 async fn shutdown_signal(tuner: TunerController) {
     let _ = tokio::signal::ctrl_c().await;
+    info!(target: "rtl_adsb", "shutdown requested");
     tuner.shutdown();
 }

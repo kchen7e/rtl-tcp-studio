@@ -29,6 +29,22 @@ fn test_router(controller: TunerController) -> Router {
     router(controller, catalogue)
 }
 
+async fn next_sse_json(body: &mut Body) -> (String, Value) {
+    let frame = tokio::time::timeout(std::time::Duration::from_secs(1), body.frame())
+        .await
+        .expect("the SSE event should arrive promptly")
+        .expect("the stream should remain open")
+        .expect("the SSE event should be a data frame");
+    let data = frame.into_data().expect("the SSE event should carry data");
+    let text = String::from_utf8_lossy(&data).into_owned();
+    let json_line = text
+        .lines()
+        .find_map(|line| line.strip_prefix("data: "))
+        .expect("the SSE event should have a data field");
+    let payload: Value = serde_json::from_str(json_line).unwrap();
+    (text, payload)
+}
+
 #[tokio::test]
 async fn planes_endpoint_returns_the_expected_envelope() {
     let app = test_router(test_controller());
@@ -51,6 +67,9 @@ async fn planes_endpoint_returns_the_expected_envelope() {
     assert_eq!(payload["expiry_secs"], 60);
     assert_eq!(payload["identity_cache_secs"], 300);
     assert_eq!(payload["planes"], json!([]));
+    assert_eq!(payload["receiver"]["status"]["mode"], "radar");
+    assert_eq!(payload["receiver"]["issue"], Value::Null);
+    assert_eq!(payload["receiver"]["revision"], 0);
 }
 
 #[tokio::test]
@@ -93,6 +112,8 @@ async fn planes_stream_sends_an_immediate_snapshot_event() {
     assert_eq!(payload["count"], 0);
     assert_eq!(payload["active_secs"], 8);
     assert_eq!(payload["expiry_secs"], 60);
+    assert_eq!(payload["receiver"]["status"]["mode"], "radar");
+    assert_eq!(payload["receiver"]["issue"], Value::Null);
 
     controller.shutdown();
     let ended = tokio::time::timeout(std::time::Duration::from_secs(3), async {
@@ -125,6 +146,9 @@ async fn vessels_endpoint_returns_the_expected_envelope() {
     assert_eq!(payload["active_secs"], 300);
     assert_eq!(payload["expiry_secs"], 1800);
     assert_eq!(payload["vessels"], json!([]));
+    assert_eq!(payload["receiver"]["status"]["mode"], "radar");
+    assert_eq!(payload["receiver"]["issue"], Value::Null);
+    assert_eq!(payload["receiver"]["revision"], 0);
 }
 
 #[tokio::test]
@@ -167,6 +191,67 @@ async fn vessels_stream_sends_an_immediate_snapshot_event() {
     assert_eq!(payload["count"], 0);
     assert_eq!(payload["active_secs"], 300);
     assert_eq!(payload["expiry_secs"], 1800);
+    assert_eq!(payload["receiver"]["status"]["mode"], "radar");
+    assert_eq!(payload["receiver"]["issue"], Value::Null);
+
+    controller.shutdown();
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        while let Some(frame) = body.frame().await {
+            frame.expect("the stream should end cleanly after shutdown");
+        }
+    })
+    .await;
+    assert!(ended.is_ok(), "the SSE stream should close after shutdown");
+}
+
+#[tokio::test]
+async fn radio_events_stream_pushes_issues_and_clears_them_after_success() {
+    let controller = test_controller();
+    let app = test_router(controller.clone());
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/radio/events")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), 200);
+    assert!(
+        response.headers()[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .starts_with("text/event-stream")
+    );
+
+    let mut body = response.into_body();
+    let (_, initial) = next_sse_json(&mut body).await;
+    assert_eq!(initial["status"]["mode"], "radar");
+    assert_eq!(initial["status"]["sdr_enabled"], false);
+    assert_eq!(initial["issue"], Value::Null);
+    assert_eq!(initial["revision"], 0);
+
+    controller
+        .issue_reporter()
+        .error("test-source", "hardware failed");
+    let (_, reported) = next_sse_json(&mut body).await;
+    assert_eq!(reported["issue"]["severity"], "error");
+    assert_eq!(reported["issue"]["source"], "test-source");
+    assert_eq!(reported["issue"]["message"], "hardware failed");
+    assert_eq!(reported["revision"], 1);
+
+    controller
+        .activate_radio(RadioConfig {
+            frequency_hz: 100_000_000,
+            modulation: Modulation::Am,
+        })
+        .unwrap();
+    let (_, cleared) = next_sse_json(&mut body).await;
+    assert_eq!(cleared["status"]["mode"], "radio");
+    assert_eq!(cleared["issue"], Value::Null);
+    assert_eq!(cleared["revision"], 2);
 
     controller.shutdown();
     let ended = tokio::time::timeout(std::time::Duration::from_secs(3), async {

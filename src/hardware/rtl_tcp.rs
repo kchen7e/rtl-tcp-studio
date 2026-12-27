@@ -11,6 +11,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use tracing::{debug, warn};
+
 const DEFAULT_RTL_TCP_ADDRESS: &str = "127.0.0.1:1234";
 const RTL_TCP_ADDRESS_ENV: &str = "RADAR_RTL_TCP_ADDR";
 const RTL_TCP_HEADER_BYTES: usize = 12;
@@ -40,11 +42,21 @@ fn relay_stderr(stderr: ChildStderr) {
         if line.trim() == "Signal caught, exiting!" {
             continue;
         }
-        eprintln!("rtl_tcp: {line}");
+        let lower = line.to_ascii_lowercase();
+        if lower.contains("failed")
+            || lower.contains("error")
+            || lower.contains("no supported devices")
+            || lower.contains("no such")
+        {
+            warn!(target: "rtl_adsb::rtl_tcp", line = %line, "rtl_tcp diagnostic");
+        } else {
+            debug!(target: "rtl_adsb::rtl_tcp", line = %line, "rtl_tcp diagnostic");
+        }
     }
 }
 
 fn spawn_rtl_tcp(address: SocketAddr) -> io::Result<Child> {
+    debug!(target: "rtl_adsb::rtl_tcp", %address, "spawning rtl_tcp");
     let host = address.ip().to_string();
     let port = address.port().to_string();
     let mut child = Command::new("rtl_tcp")
@@ -52,6 +64,12 @@ fn spawn_rtl_tcp(address: SocketAddr) -> io::Result<Child> {
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()?;
+    debug!(
+        target: "rtl_adsb::rtl_tcp",
+        pid = child.id(),
+        %address,
+        "rtl_tcp process started"
+    );
 
     if let Some(stderr) = child.stderr.take() {
         thread::Builder::new()
@@ -77,6 +95,12 @@ impl RtlTcpProcess {
             match connect_while_running(&mut child, address, RTL_TCP_CONNECT_TIMEOUT) {
                 Ok(stream) => return Ok((Self { child }, stream)),
                 Err(error) => {
+                    debug!(
+                        target: "rtl_adsb::rtl_tcp",
+                        attempt = attempt + 1,
+                        error = %error,
+                        "rtl_tcp startup attempt failed"
+                    );
                     let _ = child.kill();
                     let _ = child.wait();
                     last_error = Some(error);
@@ -246,7 +270,11 @@ fn sample_reader_loop(
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             *subscription = None;
             if !closing.load(Ordering::Relaxed) {
-                eprintln!("rtl_tcp sample stream stopped: {error}");
+                warn!(
+                    target: "rtl_adsb::rtl_tcp",
+                    error = %error,
+                    "rtl_tcp sample stream stopped"
+                );
             }
             return;
         }
@@ -317,17 +345,19 @@ impl RtlTcpSession {
     pub fn new() -> Self {
         let address = std::env::var(RTL_TCP_ADDRESS_ENV)
             .ok()
-            .and_then(
-                |value| match value.parse::<SocketAddr>() {
-                    Ok(address) => Some(address),
-                    Err(error) => {
-                        eprintln!(
-                            "invalid {RTL_TCP_ADDRESS_ENV} ({value}): {error}; using {DEFAULT_RTL_TCP_ADDRESS}"
-                        );
-                        None
-                    }
-                },
-            )
+            .and_then(|value| match value.parse::<SocketAddr>() {
+                Ok(address) => Some(address),
+                Err(error) => {
+                    warn!(
+                        target: "rtl_adsb::rtl_tcp",
+                        value = %value,
+                        error = %error,
+                        default = DEFAULT_RTL_TCP_ADDRESS,
+                        "invalid rtl_tcp address override; using the default"
+                    );
+                    None
+                }
+            })
             .unwrap_or_else(default_rtl_tcp_address);
 
         Self {
@@ -357,10 +387,14 @@ impl RtlTcpSession {
         }
 
         if let Some(mut ended) = state.take() {
-            eprintln!("rtl_tcp session ended; restarting the hardware bridge");
+            warn!(
+                target: "rtl_adsb::rtl_tcp",
+                "rtl_tcp session ended; restarting the hardware bridge"
+            );
             ended.shutdown();
         }
 
+        debug!(target: "rtl_adsb::rtl_tcp", address = %self.address, "starting rtl_tcp session");
         let (process, stream) = RtlTcpProcess::start(self.address)
             .map_err(|error| format!("could not start rtl_tcp: {error}"))?;
 
@@ -403,6 +437,7 @@ impl RtlTcpSession {
             reader_alive,
             closing,
         });
+        debug!(target: "rtl_adsb::rtl_tcp", address = %self.address, "rtl_tcp session ready");
         Ok(())
     }
 
@@ -436,6 +471,13 @@ impl RtlTcpSession {
         gain_tenths_db: Option<u16>,
         frequency_hz: u32,
     ) -> Result<(), String> {
+        debug!(
+            target: "rtl_adsb::rtl_tcp",
+            sample_rate_hz,
+            gain_tenths_db = ?gain_tenths_db,
+            frequency_hz,
+            "sending tune commands to rtl_tcp"
+        );
         self.with_writer(|stream| {
             write_sample_rate(stream, sample_rate_hz)?;
             write_tuner_gain(stream, gain_tenths_db)?;
@@ -447,10 +489,16 @@ impl RtlTcpSession {
     }
 
     pub fn set_frequency(&self, frequency_hz: u32) -> Result<(), String> {
+        debug!(target: "rtl_adsb::rtl_tcp", frequency_hz, "sending frequency command");
         self.with_writer(|stream| write_frequency(stream, frequency_hz))
     }
 
     pub fn set_tuner_gain(&self, gain_tenths_db: Option<u16>) -> Result<(), String> {
+        debug!(
+            target: "rtl_adsb::rtl_tcp",
+            gain_tenths_db = ?gain_tenths_db,
+            "sending gain command"
+        );
         self.with_writer(|stream| write_tuner_gain(stream, gain_tenths_db))
     }
 
@@ -474,6 +522,7 @@ impl RtlTcpSession {
             .subscription
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(sender);
+        debug!(target: "rtl_adsb::rtl_tcp", "sample subscription attached");
         Ok(SampleStream { receiver })
     }
 
@@ -485,10 +534,12 @@ impl RtlTcpSession {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .take();
+            debug!(target: "rtl_adsb::rtl_tcp", "sample subscription detached");
         }
     }
 
     pub fn stop(&self) {
+        debug!(target: "rtl_adsb::rtl_tcp", "stopping rtl_tcp session");
         let running = self.lock_state().take();
         drop(running);
     }

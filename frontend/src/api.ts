@@ -7,6 +7,8 @@ import type {
   ReceiverStatus,
 } from './types'
 
+const RECEIVER_REQUEST_TIMEOUT_MS = 15_000
+
 async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
     cache: 'no-store',
@@ -27,12 +29,33 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T
 }
 
+async function receiverRequest<T>(
+  path: string,
+  init?: RequestInit,
+): Promise<T> {
+  const controller = new AbortController()
+  const timeout = window.setTimeout(
+    () => controller.abort(),
+    RECEIVER_REQUEST_TIMEOUT_MS,
+  )
+  try {
+    return await apiRequest<T>(path, { ...init, signal: controller.signal })
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new Error('The receiver did not respond within 15 seconds.')
+    }
+    throw error
+  } finally {
+    window.clearTimeout(timeout)
+  }
+}
+
 export function fetchReceiverStatus(): Promise<ReceiverStatus> {
-  return apiRequest<ReceiverStatus>('/api/receiver/status')
+  return receiverRequest<ReceiverStatus>('/api/receiver/status')
 }
 
 export function tuneRadio(config: RadioConfig): Promise<ReceiverStatus> {
-  return apiRequest<ReceiverStatus>('/api/radio/tune', {
+  return receiverRequest<ReceiverStatus>('/api/radio/tune', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(config),
@@ -42,7 +65,7 @@ export function tuneRadio(config: RadioConfig): Promise<ReceiverStatus> {
 export function setRadioModulation(
   modulation: Modulation,
 ): Promise<ReceiverStatus> {
-  return apiRequest<ReceiverStatus>('/api/radio/modulation', {
+  return receiverRequest<ReceiverStatus>('/api/radio/modulation', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ modulation }),
@@ -52,7 +75,7 @@ export function setRadioModulation(
 export function setRadioSettings(
   settings: RadioSettings,
 ): Promise<ReceiverStatus> {
-  return apiRequest<ReceiverStatus>('/api/radio/settings', {
+  return receiverRequest<ReceiverStatus>('/api/radio/settings', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(settings),
@@ -60,13 +83,13 @@ export function setRadioSettings(
 }
 
 export function activateRadar(): Promise<ReceiverStatus> {
-  return apiRequest<ReceiverStatus>('/api/radar/activate', {
+  return receiverRequest<ReceiverStatus>('/api/radar/activate', {
     method: 'POST',
   })
 }
 
 export function activateMaritime(): Promise<ReceiverStatus> {
-  return apiRequest<ReceiverStatus>('/api/maritime/activate', {
+  return receiverRequest<ReceiverStatus>('/api/maritime/activate', {
     method: 'POST',
   })
 }

@@ -81,6 +81,28 @@ pnpm run dev
 Open <http://127.0.0.1:5173>. Vite proxies `/api` requests to the Axum backend,
 including the audio and spectrum WebSockets.
 
+## Logging
+
+The backend writes structured logs to standard error. Each entry includes a UTC
+timestamp, level, module target and fields; normal API output is not sent to
+standard output. The default filter is `info,rtl_adsb=debug`, so receiver state
+changes and internal receiver steps are both visible. Set `RUST_LOG` to override
+it, for example `RUST_LOG=rtl_adsb=warn cargo run`.
+
+The logging levels follow the API boundary and failure-handling path:
+
+- **INFO** records each receiver-changing API request and its result: radio
+  tune, modulation change, reception settings change, Flight/Maritime
+  activation, and catalogue refresh. It also records the initial receiver
+  profile and shutdown.
+- **DEBUG** records internal tuner, `rtl_tcp`, hardware and worker steps,
+  read-only API requests, stream connection lifecycles, and normal worker
+  activity. Periodic SSE snapshots are not logged.
+- **WARN** records rejected API requests, recoverable `rtl_tcp` diagnostics and
+  sample-stream failures.
+- **ERROR** records failed API calls, unexpected background worker failures and
+  receiver issues published to the frontend.
+
 ## Receiver modes
 
 There is one tuner and therefore one receive mode at a time. Flight uses the
@@ -187,6 +209,41 @@ diamond markers, stale contacts are dimmed, and the selected contact is
 highlighted. The plot shares the `RadarCanvas` mechanics with Flight: each
 profile supplies a `RadarPlot` object containing its data, target identity,
 position lookup and domain-specific drawing callback.
+
+## Receiver notices
+
+Every Flight and Maritime snapshot and SSE event includes a `receiver` object
+alongside the module data:
+
+```json
+{
+  "status": { "mode": "radio", "radio": { "frequency_hz": 100000000, "modulation": "am" } },
+  "issue": {
+    "severity": "error",
+    "source": "radio-worker",
+    "message": "could not read IQ samples: failed to fill whole buffer",
+    "timestamp": 1798360000.0
+  },
+  "revision": 3
+}
+```
+
+`issue` is `null` when there is no active problem. A successful tuner change
+publishes the new status, clears the issue and increments `revision`; a
+background failure sets the issue and also increments it. The backend keeps
+one current snapshot, so a newly connected or reconnected browser receives the
+latest state immediately and does not need event replay.
+
+Radio and Spectrum share the control/notice SSE endpoint `/api/radio/events`.
+It sends a `ReceiverSnapshot` immediately on connect and then sends another
+whenever the receiver status or issue changes. It carries no audio or spectrum
+data: audio remains a binary WebSocket and spectrum remains a JSON WebSocket.
+Idle SSE connections receive keep-alive comments and close on backend shutdown.
+
+The frontend renders warning and error issues as a notice in the active module.
+Receiver-changing HTTP requests (status fetch, tune, modulation, settings and
+profile activation) time out after 15 seconds, so a failed request clears the
+`Switching…` state and shows an error instead of waiting indefinitely.
 
 ## Tracking types and protocol registry
 
@@ -307,11 +364,12 @@ station is on air.
   `identity_cache_secs`, and a `planes` array. Each plane includes `icao`,
   `callsign`, `altitude`, `latitude`, `longitude`, `groundspeed`, `track`,
   `squawk`, `msgs`, `first_seen`, `last_seen`, `trail`, `age_sec`, and
-  `stale`.
+  `stale`. The response also contains the shared `receiver` snapshot.
 - `GET /api/planes/stream` is a Server-Sent Events (SSE) stream of that same
-  snapshot object, sent immediately on connect and then once per second. It
-  uses the default `message` event and advertises a one-second retry delay;
-  `KeepAlive` comments keep idle connections from timing out.
+  snapshot object, including the `receiver` snapshot, sent immediately on
+  connect and then once per second. It uses the default `message` event and
+  advertises a one-second retry delay; `KeepAlive` comments keep idle
+  connections from timing out.
 - `GET /api/tracking/types` returns the current tracking type and the
   tracking/protocol registry with availability and unavailable reasons.
 - `GET /api/receiver/status` returns the active receiver mode, radio settings
@@ -322,9 +380,11 @@ station is on air.
   `callsign`, `imo_number`, `destination`, `ship_type`, `navigation_status`,
   `latitude`, `longitude`, `speed_over_ground_knots`,
   `course_over_ground_degrees`, `heading_degrees`, `length_metres`,
-  `beam_metres`, `msgs`, `first_seen`, `last_seen`, `age_sec` and `stale`.
+  `beam_metres`, `msgs`, `first_seen`, `last_seen`, `age_sec` and `stale`. The
+  response also contains the shared `receiver` snapshot.
 - `GET /api/maritime/vessels/stream` is an SSE stream of that same snapshot
-  object, sent immediately on connect and then once per second.
+  object, including the `receiver` snapshot, sent immediately on connect and
+  then once per second.
 - `POST /api/radio/tune` accepts `frequency_hz` and `modulation`, switches to
   Radio mode and tunes the receiver.
 - `POST /api/radio/modulation` accepts `modulation` and changes only the software
@@ -339,6 +399,10 @@ station is on air.
 - `GET /api/radio/audio` is a WebSocket of little-endian signed 16-bit mono PCM
   at 48 kHz.
 - `GET /api/radio/spectrum` is a WebSocket of JSON spectrum frames.
+- `GET /api/radio/events` is a Server-Sent Events stream of the shared
+  `receiver` snapshot (`status`, `issue` and `revision`). It sends the current
+  snapshot immediately, then updates when the receiver state changes, and uses
+  keep-alive comments while idle.
 - `GET /api/catalogue` returns catalogue entries, facets and source status.
   Optional query parameters are `service`, `region`, `country`, `q` and `limit`.
 - `POST /api/catalogue/refresh` downloads and replaces the public catalogue data.
@@ -355,6 +419,7 @@ The in-memory aircraft and AIS contact lists reset when the backend restarts.
 | `RADAR_RTL_TCP_ADDR` | `127.0.0.1:1234` | Loopback address/port for the app-owned `rtl_tcp` bridge |
 | `RADAR_API_TARGET` | `http://127.0.0.1:8000` | Vite development proxy target |
 | `RADAR_CATALOGUE_DB` | `data/catalogue.sqlite3` | SQLite catalogue path |
+| `RUST_LOG` | `info,rtl_adsb=debug` | `tracing` filter for backend logs written to standard error |
 
 ## Checks
 

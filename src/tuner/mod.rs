@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::Serialize;
 use tokio::sync::watch;
+use tracing::{debug, info};
 
 use crate::{
     flight::{
@@ -22,6 +23,10 @@ use crate::{
         validate_radio_config, validate_radio_settings,
     },
 };
+
+mod events;
+use events::ReceiverEvents;
+pub use events::{ReceiverIssueReporter, ReceiverSnapshot};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -54,12 +59,14 @@ pub struct TunerController {
     maritime: VesselTracker,
     radio: RadioState,
     rtl_session: RtlTcpSession,
+    receiver_events: ReceiverEvents,
     sdr_enabled: bool,
     tracking_type: &'static TrackingType,
     shutdown: watch::Sender<bool>,
 }
 
 fn stop_active_worker(inner: &mut ControllerInner) {
+    debug!(target: "rtl_adsb::tuner", "stopping active receiver worker");
     if let Some(worker) = inner.flight_worker.take() {
         worker.stop();
     }
@@ -96,9 +103,17 @@ fn subscribe_tuning(
     gain_tenths_db: Option<u16>,
     frequency_hz: u32,
 ) -> Result<SampleStream, String> {
+    debug!(
+        target: "rtl_adsb::tuner",
+        sample_rate_hz,
+        gain_tenths_db = ?gain_tenths_db,
+        frequency_hz,
+        "configuring rtl_tcp session"
+    );
     session.ensure_started()?;
     session.unsubscribe();
     session.configure(sample_rate_hz, gain_tenths_db, frequency_hz)?;
+    debug!(target: "rtl_adsb::tuner", "subscribing active worker to sample stream");
     session.subscribe()
 }
 
@@ -113,6 +128,18 @@ impl TunerController {
         let (shutdown, _) = watch::channel(false);
         let maritime = VesselTracker::new();
         let rtl_session = RtlTcpSession::new();
+        if sdr_enabled {
+            radio.set_config(initial_radio_config);
+        }
+        let initial_status = TunerStatus {
+            mode: TunerMode::Radar,
+            radio: radio.config(),
+            settings: radio.settings(),
+            tracking: tracking_type,
+            sdr_enabled,
+        };
+        let receiver_events = ReceiverEvents::new(initial_status);
+        let reporter = receiver_events.reporter();
         let flight_worker = if sdr_enabled {
             match tracking_tuning(tracking_type).and_then(|(sample_rate, gain, frequency)| {
                 subscribe_tuning(&rtl_session, sample_rate, gain, frequency)
@@ -121,9 +148,10 @@ impl TunerController {
                     radar.clone(),
                     tracking_type,
                     samples,
+                    reporter.clone(),
                 )),
                 Err(error) => {
-                    eprintln!("SDR worker stopped: {error}");
+                    reporter.error("flight-worker", error);
                     None
                 }
             }
@@ -137,9 +165,14 @@ impl TunerController {
             radio_worker: None,
         };
 
-        if sdr_enabled {
-            radio.set_config(initial_radio_config);
-        }
+        info!(
+            target: "rtl_adsb::tuner",
+            mode = "radar",
+            sdr_enabled,
+            frequency_hz = ?tracking_type.frequency_hz,
+            sample_rate_hz = ?tracking_type.sample_rate_hz,
+            "initial receiver profile"
+        );
 
         Self {
             inner: Arc::new(Mutex::new(inner)),
@@ -147,6 +180,7 @@ impl TunerController {
             maritime,
             radio,
             rtl_session,
+            receiver_events,
             sdr_enabled,
             tracking_type,
             shutdown,
@@ -194,8 +228,27 @@ impl TunerController {
         self.shutdown.subscribe()
     }
 
+    pub fn receiver_snapshot(&self) -> ReceiverSnapshot {
+        self.receiver_events.snapshot()
+    }
+
+    pub fn subscribe_receiver_events(&self) -> watch::Receiver<ReceiverSnapshot> {
+        self.receiver_events.subscribe()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn issue_reporter(&self) -> ReceiverIssueReporter {
+        self.receiver_events.reporter()
+    }
+
     pub fn activate_radio(&self, config: RadioConfig) -> Result<TunerStatus, String> {
         validate_radio_config(&config)?;
+        debug!(
+            target: "rtl_adsb::tuner",
+            frequency_hz = config.frequency_hz,
+            modulation = ?config.modulation,
+            "activating radio profile"
+        );
 
         let mut inner = self.lock_inner();
         let previous_modulation = self.radio.config().modulation;
@@ -216,31 +269,46 @@ impl TunerController {
         self.radio.set_settings(settings);
 
         if inner.mode == TunerMode::Radio {
+            let status = self.status_for(TunerMode::Radio);
+            self.receiver_events.publish_success(status.clone());
+            debug!(
+                target: "rtl_adsb::tuner",
+                frequency_hz = config.frequency_hz,
+                modulation = ?config.modulation,
+                "updating active radio worker"
+            );
             if let Some(worker) = &inner.radio_worker {
                 worker.update(config, settings);
             }
-            return Ok(self.status_for(TunerMode::Radio));
+            return Ok(status);
         }
 
-        if self.sdr_enabled {
+        let samples = if self.sdr_enabled {
             stop_active_worker(&mut inner);
-            let samples = subscribe_tuning(
+            Some(subscribe_tuning(
                 &self.rtl_session,
                 RADIO_SAMPLE_RATE,
                 settings.gain_tenths_db,
                 config.frequency_hz as u32,
-            )?;
+            )?)
+        } else {
+            None
+        };
+        inner.mode = TunerMode::Radio;
+        let status = self.status_for(TunerMode::Radio);
+        self.receiver_events.publish_success(status.clone());
+        if let Some(samples) = samples {
             inner.radio_worker = Some(RadioWorkerGuard::start(
                 self.radio.clone(),
                 config,
                 settings,
                 samples,
                 self.rtl_session.clone(),
+                self.receiver_events.reporter(),
             ));
         }
-        inner.mode = TunerMode::Radio;
 
-        Ok(self.status_for(TunerMode::Radio))
+        Ok(status)
     }
 
     pub fn set_modulation(&self, modulation: Modulation) -> Result<TunerStatus, String> {
@@ -253,6 +321,11 @@ impl TunerController {
         if config.modulation == modulation {
             return Ok(self.status_for(TunerMode::Radio));
         }
+        debug!(
+            target: "rtl_adsb::tuner",
+            modulation = ?modulation,
+            "changing radio modulation"
+        );
         config.modulation = modulation;
         let mut settings = self.radio.settings();
         settings.bandwidth_hz = None;
@@ -263,10 +336,12 @@ impl TunerController {
         validate_radio_settings(&settings, modulation)?;
         self.radio.set_config(config);
         self.radio.set_settings(settings);
+        let status = self.status_for(TunerMode::Radio);
+        self.receiver_events.publish_success(status.clone());
         if let Some(worker) = &inner.radio_worker {
             worker.update(config, settings);
         }
-        Ok(self.status_for(TunerMode::Radio))
+        Ok(status)
     }
 
     pub fn set_settings(&self, settings: RadioSettings) -> Result<TunerStatus, String> {
@@ -277,11 +352,22 @@ impl TunerController {
 
         let config = self.radio.config();
         validate_radio_settings(&settings, config.modulation)?;
+        debug!(
+            target: "rtl_adsb::tuner",
+            gain_tenths_db = ?settings.gain_tenths_db,
+            squelch_db = ?settings.squelch_db,
+            bandwidth_hz = ?settings.bandwidth_hz,
+            deemphasis_us = ?settings.deemphasis_us,
+            noise_suppression = settings.noise_suppression,
+            "changing radio reception settings"
+        );
         self.radio.set_settings(settings);
+        let status = self.status_for(TunerMode::Radio);
+        self.receiver_events.publish_success(status.clone());
         if let Some(worker) = &inner.radio_worker {
             worker.update(config, settings);
         }
-        Ok(self.status_for(TunerMode::Radio))
+        Ok(status)
     }
 
     pub fn activate_flight(&self) -> Result<TunerStatus, String> {
@@ -289,21 +375,34 @@ impl TunerController {
         if inner.mode == TunerMode::Radar {
             return Ok(self.status_for(TunerMode::Radar));
         }
+        debug!(target: "rtl_adsb::tuner", "activating flight profile");
 
         let (sample_rate, gain, frequency) = tracking_tuning(self.tracking_type)?;
-        if self.sdr_enabled {
+        let samples = if self.sdr_enabled {
             self.rtl_session.ensure_started()?;
             stop_active_worker(&mut inner);
-            let samples = subscribe_tuning(&self.rtl_session, sample_rate, gain, frequency)?;
+            Some(subscribe_tuning(
+                &self.rtl_session,
+                sample_rate,
+                gain,
+                frequency,
+            )?)
+        } else {
+            None
+        };
+        inner.mode = TunerMode::Radar;
+        let status = self.status_for(TunerMode::Radar);
+        self.receiver_events.publish_success(status.clone());
+        if let Some(samples) = samples {
             inner.flight_worker = Some(worker::WorkerGuard::start(
                 self.flight.clone(),
                 self.tracking_type,
                 samples,
+                self.receiver_events.reporter(),
             ));
         }
-        inner.mode = TunerMode::Radar;
 
-        Ok(self.status_for(TunerMode::Radar))
+        Ok(status)
     }
 
     pub fn activate_maritime(&self) -> Result<TunerStatus, String> {
@@ -311,27 +410,36 @@ impl TunerController {
         if inner.mode == TunerMode::Maritime {
             return Ok(self.status_for(TunerMode::Maritime));
         }
+        debug!(target: "rtl_adsb::tuner", "activating maritime profile");
 
-        if self.sdr_enabled {
+        let samples = if self.sdr_enabled {
             self.rtl_session.ensure_started()?;
             stop_active_worker(&mut inner);
-            let samples = subscribe_tuning(
+            Some(subscribe_tuning(
                 &self.rtl_session,
                 AIS_SAMPLE_RATE_HZ,
                 None,
                 AIS_CENTRE_FREQUENCY_HZ as u32,
-            )?;
+            )?)
+        } else {
+            None
+        };
+        inner.mode = TunerMode::Maritime;
+        let status = self.status_for(TunerMode::Maritime);
+        self.receiver_events.publish_success(status.clone());
+        if let Some(samples) = samples {
             inner.maritime_worker = Some(maritime_worker::WorkerGuard::start(
                 self.maritime.clone(),
                 samples,
+                self.receiver_events.reporter(),
             ));
         }
-        inner.mode = TunerMode::Maritime;
 
-        Ok(self.status_for(TunerMode::Maritime))
+        Ok(status)
     }
 
     pub fn shutdown(&self) {
+        info!(target: "rtl_adsb::tuner", "shutting down receiver");
         self.shutdown.send_replace(true);
         let (flight_worker, maritime_worker, radio_worker) = {
             let mut inner = self.lock_inner();

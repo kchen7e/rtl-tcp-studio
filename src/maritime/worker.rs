@@ -8,6 +8,7 @@ use std::{
 };
 
 use num_complex::Complex;
+use tracing::debug;
 
 use crate::{
     hardware::rtl_tcp::{SampleReader, SampleStream},
@@ -15,6 +16,7 @@ use crate::{
         decoder::AisDecoder,
         tracker::{VesselTracker, unix_seconds},
     },
+    tuner::ReceiverIssueReporter,
 };
 
 const READ_CHUNK_BYTES: usize = 262_144;
@@ -26,7 +28,11 @@ pub struct WorkerGuard {
 }
 
 impl WorkerGuard {
-    pub fn start(tracker: VesselTracker, samples: SampleStream) -> Self {
+    pub fn start(
+        tracker: VesselTracker,
+        samples: SampleStream,
+        reporter: ReceiverIssueReporter,
+    ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
 
         let thread_stop = Arc::clone(&stop);
@@ -37,7 +43,7 @@ impl WorkerGuard {
                 if let Err(error) = run_maritime_worker(&tracker, &thread_stop, reader)
                     && !thread_stop.load(Ordering::Relaxed)
                 {
-                    eprintln!("Maritime worker stopped: {error}");
+                    reporter.error("maritime-worker", error);
                 }
             })
             .expect("failed to start the maritime worker thread");
@@ -77,7 +83,10 @@ fn run_maritime_worker(
     }
 
     let mut decoder = AisDecoder::new()?;
-    println!("⚓ Maritime AIS receiver active at 162.000 MHz (channels A and B)");
+    debug!(
+        target: "rtl_adsb::maritime",
+        "⚓ Maritime AIS receiver active at 162.000 MHz (channels A and B)"
+    );
 
     let mut raw = vec![0_u8; READ_CHUNK_BYTES];
     let mut iq = Vec::with_capacity(SAMPLE_COUNT);

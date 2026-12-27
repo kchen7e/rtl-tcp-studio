@@ -17,7 +17,9 @@ import {
 import { Label } from '@/components/ui/label'
 import { Slider } from '@/components/ui/slider'
 import { formatFrequency, getModulationOption } from '../radio-options'
+import { ReceiverNotice } from '../ReceiverNotice'
 import type { Modulation, RadioConfig, RadioSettings } from '../types'
+import { useReceiverEvents } from '../useReceiverEvents'
 import { DirectoryModule } from './DirectoryModule'
 import { TunerControls } from './TunerControls'
 import { useRadioAudio } from './useRadioAudio'
@@ -40,10 +42,12 @@ export function RadioModule({
   onSettingsChange,
 }: RadioModuleProps) {
   const audio = useRadioAudio()
+  const { issue: receiverIssue } = useReceiverEvents()
   const modulation = getModulationOption(config.modulation)
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-4 p-4 sm:p-6">
+      <ReceiverNotice issue={receiverIssue} />
       <Alert className="border-primary/20 bg-primary/5">
         <RadioTower aria-hidden="true" />
         <AlertTitle>One tuner, exclusive modes</AlertTitle>

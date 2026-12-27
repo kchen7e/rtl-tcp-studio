@@ -15,10 +15,11 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { RadarCanvas } from '../RadarCanvas'
+import { ReceiverNotice } from '../ReceiverNotice'
 import { vesselRadarPlot } from '../maritime-radar'
 import { MARITIME_REFERENCES } from '../radar-geometry'
 import { VesselDetails, VesselTable } from '../VesselTable'
-import type { VesselsResponse } from '../types'
+import type { ReceiverIssue, VesselsResponse } from '../types'
 
 const RANGE_OPTIONS_KM = [25, 50, 100, 200]
 
@@ -47,6 +48,7 @@ function MetricCard({ label, value }: { label: string; value: number }) {
 export function MaritimeModule({ sdrEnabled }: { sdrEnabled: boolean }) {
   const [snapshot, setSnapshot] = useState<VesselsResponse | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [receiverIssue, setReceiverIssue] = useState<ReceiverIssue | null>(null)
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
   const [selectedMmsi, setSelectedMmsi] = useState<number | null>(null)
   const [rangeKm, setRangeKm] = useState(50)
@@ -62,6 +64,7 @@ export function MaritimeModule({ sdrEnabled }: { sdrEnabled: boolean }) {
       try {
         const data = JSON.parse(event.data) as VesselsResponse
         setSnapshot(data)
+        setReceiverIssue(data.receiver?.issue ?? null)
         setErrorMessage(null)
         setLastUpdated(new Date())
       } catch {
@@ -108,6 +111,7 @@ export function MaritimeModule({ sdrEnabled }: { sdrEnabled: boolean }) {
 
   return (
     <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-4 p-4 sm:p-6">
+      <ReceiverNotice issue={receiverIssue} />
       <Alert className="border-primary/20 bg-primary/5">
         <Ship aria-hidden="true" />
         <AlertTitle>One tuner, exclusive modes</AlertTitle>

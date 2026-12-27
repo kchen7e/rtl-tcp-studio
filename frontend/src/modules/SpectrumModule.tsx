@@ -15,12 +15,14 @@ import {
   formatFrequency,
   formatSpan,
 } from '../radio-options'
+import { ReceiverNotice } from '../ReceiverNotice'
 import type {
   Modulation,
   RadioConfig,
   RadioSettings,
   SpectrumFrame,
 } from '../types'
+import { useReceiverEvents } from '../useReceiverEvents'
 import { SpectrumCanvas } from './SpectrumCanvas'
 import { TunerControls } from './TunerControls'
 
@@ -43,6 +45,7 @@ export function SpectrumModule({
 }: SpectrumModuleProps) {
   const [frame, setFrame] = useState<SpectrumFrame | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const { issue: receiverIssue } = useReceiverEvents()
 
   useEffect(() => {
     if (!sdrEnabled) return
@@ -114,6 +117,7 @@ export function SpectrumModule({
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-4 p-4 sm:p-6">
+      <ReceiverNotice issue={receiverIssue} />
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 className="text-xl font-semibold tracking-tight">Full spectrum</h2>

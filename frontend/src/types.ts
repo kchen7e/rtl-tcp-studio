@@ -1,5 +1,14 @@
 export type TrailPoint = [latitude: number, longitude: number, timestamp: number]
 
+export type IssueSeverity = 'warning' | 'error'
+
+export interface ReceiverIssue {
+  severity: IssueSeverity
+  source: string
+  message: string
+  timestamp: number
+}
+
 export interface Plane {
   icao: string
   callsign: string | null
@@ -23,6 +32,7 @@ export interface PlanesResponse {
   expiry_secs: number
   identity_cache_secs: number
   planes: Plane[]
+  receiver: ReceiverSnapshot
 }
 
 export type ContactKind = 'vessel' | 'aid_to_navigation'
@@ -55,6 +65,7 @@ export interface VesselsResponse {
   active_secs: number
   expiry_secs: number
   vessels: Vessel[]
+  receiver: ReceiverSnapshot
 }
 
 export type Modulation = 'wfm' | 'nfm' | 'am' | 'usb' | 'lsb' | 'cw' | 'pm'
@@ -93,6 +104,12 @@ export interface ReceiverStatus {
   settings: RadioSettings
   tracking: TrackingTypeInfo
   sdr_enabled: boolean
+}
+
+export interface ReceiverSnapshot {
+  status: ReceiverStatus
+  issue: ReceiverIssue | null
+  revision: number
 }
 
 export type UnitSystem = 'imperial' | 'metric'
