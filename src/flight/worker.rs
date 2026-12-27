@@ -9,7 +9,7 @@ use std::{
 };
 
 use crate::flight::{
-    tracker::RadarState,
+    tracker::FlightTracker,
     tracking::{self, Signal, TrackingType},
 };
 use crate::hardware::rtl_tcp;
@@ -24,7 +24,7 @@ pub struct WorkerGuard {
 }
 
 impl WorkerGuard {
-    pub fn start(radar: RadarState, tracking_type: &'static TrackingType) -> Self {
+    pub fn start(radar: FlightTracker, tracking_type: &'static TrackingType) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let connection = Arc::new(Mutex::new(None));
 
@@ -74,7 +74,7 @@ impl Drop for WorkerGuard {
 }
 
 fn run_sdr(
-    radar: &RadarState,
+    radar: &FlightTracker,
     stop: &AtomicBool,
     connection: &Mutex<Option<TcpStream>>,
     tracking_type: &'static TrackingType,
@@ -94,7 +94,7 @@ fn run_sdr(
 }
 
 fn receive_samples(
-    radar: &RadarState,
+    radar: &FlightTracker,
     stop: &AtomicBool,
     connection: &Mutex<Option<TcpStream>>,
     tracking_type: &'static TrackingType,

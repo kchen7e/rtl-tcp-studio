@@ -14,7 +14,7 @@ use crate::{
 };
 
 #[derive(Clone, Default)]
-pub struct RadarState {
+pub struct FlightTracker {
     planes: Arc<Mutex<HashMap<String, StoredPlane>>>,
     identity_cache: Arc<Mutex<HashMap<String, CachedIdentity>>>,
 }
@@ -26,7 +26,7 @@ struct CachedIdentity {
     last_seen: f64,
 }
 
-impl RadarState {
+impl FlightTracker {
     pub fn new() -> Self {
         Self::default()
     }
@@ -174,7 +174,7 @@ mod tests {
 
     #[test]
     fn hides_single_message_contacts_until_a_second_message_arrives() {
-        let radar = RadarState::new();
+        let radar = FlightTracker::new();
         let now = unix_seconds();
 
         radar.record(contact("ABC123"), now);
@@ -189,7 +189,7 @@ mod tests {
 
     #[test]
     fn marks_contacts_stale_after_eight_seconds_and_removes_after_sixty() {
-        let radar = RadarState::new();
+        let radar = FlightTracker::new();
         let now = unix_seconds();
 
         radar.record(contact("ABC123"), now - 9.0);
@@ -204,7 +204,7 @@ mod tests {
 
     #[test]
     fn restores_cached_callsign_and_squawk_after_reacquisition() {
-        let radar = RadarState::new();
+        let radar = FlightTracker::new();
         let now = unix_seconds();
         let mut first = contact("ABC123");
         first.callsign = Some("TEST123".to_owned());
@@ -224,7 +224,7 @@ mod tests {
 
     #[test]
     fn ignores_unverified_mode_s_addresses_until_a_crc_protected_message_plants_them() {
-        let radar = RadarState::new();
+        let radar = FlightTracker::new();
         let now = unix_seconds();
         let mut parity_only = contact("ABC123");
         parity_only.address_verified = false;
@@ -243,7 +243,7 @@ mod tests {
 
     #[test]
     fn forgets_cached_identity_after_five_minutes() {
-        let radar = RadarState::new();
+        let radar = FlightTracker::new();
         let now = unix_seconds();
         let mut old = contact("ABC123");
         old.callsign = Some("OLD123".to_owned());

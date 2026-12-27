@@ -1,3 +1,5 @@
+//! Exclusive ownership of the one tuner and switching between receiver modes/workers.
+
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::Serialize;
@@ -5,7 +7,7 @@ use tokio::sync::watch;
 
 use crate::{
     flight::{
-        tracker::RadarState,
+        tracker::FlightTracker,
         tracking::{self, TrackingType},
         worker,
     },
@@ -40,7 +42,7 @@ struct ControllerInner {
 #[derive(Clone)]
 pub struct TunerController {
     inner: Arc<Mutex<ControllerInner>>,
-    flight: RadarState,
+    flight: FlightTracker,
     radio: RadioState,
     sdr_enabled: bool,
     tracking_type: &'static TrackingType,
@@ -49,7 +51,7 @@ pub struct TunerController {
 
 impl TunerController {
     pub fn new(
-        radar: RadarState,
+        radar: FlightTracker,
         radio: RadioState,
         sdr_enabled: bool,
         initial_radio_config: RadioConfig,
@@ -99,7 +101,7 @@ impl TunerController {
         self.status_for(inner.mode)
     }
 
-    pub fn flight(&self) -> RadarState {
+    pub fn flight(&self) -> FlightTracker {
         self.flight.clone()
     }
 

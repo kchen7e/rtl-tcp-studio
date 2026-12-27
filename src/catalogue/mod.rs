@@ -1,3 +1,5 @@
+//! Frequency catalogue: DTOs, SQLite store, source importers and refresh service.
+
 mod geography;
 mod model;
 mod service;

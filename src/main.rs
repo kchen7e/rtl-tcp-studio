@@ -13,7 +13,7 @@ use tower_http::services::ServeDir;
 
 use crate::{
     catalogue::CatalogueState,
-    flight::tracker::RadarState,
+    flight::tracker::FlightTracker,
     radio::{RadioConfig, RadioState},
     tuner::TunerController,
 };
@@ -35,7 +35,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
-    let radar = RadarState::new();
+    let radar = FlightTracker::new();
     let radio = RadioState::new(RadioConfig::default());
     let sdr_enabled = env::var_os("RADAR_DISABLE_SDR").is_none();
     let tuner = TunerController::new(radar, radio, sdr_enabled, RadioConfig::default());

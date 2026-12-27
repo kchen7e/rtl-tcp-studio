@@ -1,3 +1,5 @@
+//! HTTP, SSE and WebSocket adapters. Handlers stay thin and delegate to feature modules.
+
 use axum::{
     Extension, Json, Router,
     http::StatusCode,

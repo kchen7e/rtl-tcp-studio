@@ -16,11 +16,11 @@ use axum::{
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 
-use crate::flight::tracker::RadarState;
+use crate::flight::tracker::FlightTracker;
 
 fn test_controller() -> TunerController {
     let radio = RadioState::new(RadioConfig::default());
-    TunerController::new(RadarState::new(), radio, false, RadioConfig::default())
+    TunerController::new(FlightTracker::new(), radio, false, RadioConfig::default())
 }
 
 fn test_router(controller: TunerController) -> Router {

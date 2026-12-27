@@ -1,3 +1,5 @@
+//! Analog radio feature: configuration, state, DSP and worker.
+
 mod dsp;
 pub mod model;
 mod state;

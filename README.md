@@ -293,7 +293,27 @@ pnpm run build
 ## Layout
 
 ```text
-src/                  Axum API, ADS-B decoder, radio DSP, catalogue and receiver controller
+src/main.rs           Environment loading, wiring, listener and graceful shutdown
+src/api/              HTTP/SSE/WebSocket handlers only (flight, radio, catalogue, tuner, tracking)
+src/tuner/            The single-tuner coordinator: mode switching, workers, shutdown signal
+src/hardware/         Shared rtl_tcp process ownership, connection and tuning commands
+src/flight/           ADS-B/Mode S decoding, ICAO tracking, expiry and the flight worker
+  model.rs            Aircraft state, snapshot DTOs and expiry constants
+  tracker.rs          ICAO grouping, identity cache, pruning and stale marking
+  tracking.rs         Tracking type registry and FormatProtocol contract
+  decoder.rs          DF17/DF18 and standard Mode S frame decoders
+  worker.rs           Flight worker loop
+src/radio/            Analog radio feature
+  model.rs            Modulation, config, settings and validation
+  state.rs            Shared radio state and audio/spectrum broadcast channels
+  dsp.rs              Demodulator, decimator, spectrum, SNR, de-emphasis and RNNoise
+  worker.rs           Radio worker loop and tuning updates
+src/catalogue/        Frequency catalogue feature
+  model.rs            Catalogue query and response DTOs
+  store.rs            SQLite schema, migrations and queries
+  service.rs          List/refresh orchestration and shared state
+  sources.rs          External source fetchers and parsers
+  geography.rs        Country/subdivision normalisation and boundary lookup
 frontend/src/         React modules and shared browser UI
 frontend/src/modules/ Flight, Radio and Spectrum modules (Frequency directory is inside Radio)
 frontend/src/components/ui/  shadcn/ui components
@@ -301,3 +321,13 @@ frontend/dist/        Generated Vite bundle served by Axum
 Cargo.toml            Rust dependencies
 frontend/package.json Frontend dependencies and scripts
 ```
+
+Main workflows:
+
+- **Flight:** `api/flight` → `flight::FlightTracker::snapshot` / SSE. The worker
+  calls `flight::worker` → `flight::tracking::decode_signal` → `flight::decoder`
+  → `FlightTracker::record`.
+- **Tune:** API handler → `tuner::TunerController` → `radio::worker` →
+  `hardware::rtl_tcp`.
+- **Catalogue:** API handler → `catalogue::CatalogueState` → `catalogue::store`
+  → SQLite; refresh also calls `catalogue::sources`.
