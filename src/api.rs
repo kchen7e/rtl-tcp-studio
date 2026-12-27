@@ -319,12 +319,15 @@ mod tests {
         assert_eq!(response.status(), 200);
         let body = response.into_body().collect().await.unwrap().to_bytes();
         let payload: Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(payload["active"], "adsb_1090es");
+        assert_eq!(payload["active"], "mode_s_1090");
         assert_eq!(payload["types"].as_array().unwrap().len(), 5);
-        assert_eq!(payload["types"][0]["formats"], "DF17, DF18");
+        assert_eq!(
+            payload["types"][0]["formats"],
+            "ADS-B DF17/DF18 · Mode S Standard DF4/DF5/DF11/DF20/DF21"
+        );
         assert_eq!(payload["types"][0]["available"], true);
         assert_eq!(payload["types"][1]["id"], "mode_s_standard");
-        assert_eq!(payload["types"][1]["available"], false);
+        assert_eq!(payload["types"][1]["available"], true);
         assert!(payload["types"][0].get("protocol").is_none());
     }
 
@@ -349,9 +352,12 @@ mod tests {
         assert_eq!(payload["sdr_enabled"], false);
         assert_eq!(payload["radio"]["frequency_hz"], 90_900_000);
         assert_eq!(payload["radio"]["modulation"], "wfm");
-        assert_eq!(payload["tracking"]["id"], "adsb_1090es");
-        assert_eq!(payload["tracking"]["name"], "ADS-B (1090ES)");
-        assert_eq!(payload["tracking"]["formats"], "DF17, DF18");
+        assert_eq!(payload["tracking"]["id"], "mode_s_1090");
+        assert_eq!(payload["tracking"]["name"], "1090 MHz");
+        assert_eq!(
+            payload["tracking"]["formats"],
+            "ADS-B DF17/DF18 · Mode S Standard DF4/DF5/DF11/DF20/DF21"
+        );
     }
 
     #[tokio::test]

@@ -1,8 +1,11 @@
 use std::{collections::HashMap, sync::OnceLock};
 
 use rs1090::decode::{
-    ControlFieldType, DF, Message, adsb::ME, bds::bds09::AirborneVelocitySubType,
-    cpr::airborne_position_with_reference, crc::modes_checksum,
+    ControlFieldType, DF, InterrogatorIdentifier, Message,
+    adsb::ME,
+    bds::{bds09::AirborneVelocitySubType, bds20::AircraftIdentification},
+    cpr::airborne_position_with_reference,
+    crc::modes_checksum,
 };
 
 use crate::model::{REFERENCE_LAT, REFERENCE_LON};
@@ -88,6 +91,79 @@ pub fn decode_adsb_frame(frame_bits: u128) -> Option<DecodedAdsb> {
     }
 
     Some(decoded)
+}
+
+/// Decodes the standard Mode S replies: DF4/DF5 (short) and DF20/DF21 (long).
+/// These contain no position, but can add altitude, squawk and Comm-B
+/// identification to an aircraft already tracked by ADS-B.
+pub fn decode_mode_s_frame(frame_bits: u128, bit_len: usize) -> Option<DecodedAdsb> {
+    if !matches!(bit_len, 56 | 112) {
+        return None;
+    }
+    let bytes = frame_bits.to_be_bytes();
+    let frame = &bytes[16 - bit_len / 8..];
+    let message = Message::try_from(frame).ok()?;
+
+    let decoded = match &message.df {
+        DF::SurveillanceAltitudeReply { ac, ap, .. } => {
+            let mut decoded = DecodedAdsb::new(format!("{:06X}", ap.0));
+            decoded.altitude = ac.0;
+            decoded
+        }
+        DF::SurveillanceIdentityReply { id, ap, .. } => {
+            let mut decoded = DecodedAdsb::new(format!("{:06X}", ap.0));
+            decoded.squawk = Some(id.to_string());
+            decoded
+        }
+        DF::AllCallReply {
+            icao, interrogator, ..
+        } => {
+            if matches!(
+                interrogator,
+                Some(InterrogatorIdentifier::Invalid(_) | InterrogatorIdentifier::InvalidSI0)
+            ) {
+                return None;
+            }
+            DecodedAdsb::new(format!("{:06X}", icao.0))
+        }
+        DF::CommBAltitudeReply { ac, ap, bds, .. } => {
+            let mut decoded = DecodedAdsb::new(format!("{:06X}", ap.0));
+            decoded.altitude = ac.0;
+            apply_comm_b_callsign(&mut decoded, bds.bds20.as_ref());
+            decoded
+        }
+        DF::CommBIdentityReply { id, ap, bds, .. } => {
+            let mut decoded = DecodedAdsb::new(format!("{:06X}", ap.0));
+            decoded.squawk = Some(id.to_string());
+            apply_comm_b_callsign(&mut decoded, bds.bds20.as_ref());
+            decoded
+        }
+        _ => return None,
+    };
+
+    if decoded.icao == "000000" {
+        return None;
+    }
+    Some(decoded)
+}
+
+fn apply_comm_b_callsign(
+    decoded: &mut DecodedAdsb,
+    identification: Option<&AircraftIdentification>,
+) {
+    let Some(callsign) =
+        identification.and_then(|identification| identification.callsign.as_deref())
+    else {
+        return;
+    };
+    let callsign = callsign.trim();
+    if !callsign.is_empty()
+        && callsign
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == ' ')
+    {
+        decoded.callsign = Some(callsign.to_owned());
+    }
 }
 
 pub fn repair_frame(frame_bits: u128) -> Option<u128> {
@@ -180,6 +256,33 @@ mod tests {
         assert_eq!(decoded.icao, "38A080");
         assert_eq!(decoded.callsign.as_deref(), Some("CSA4"));
         assert_eq!(decoded.altitude, None);
+    }
+
+    #[test]
+    fn decodes_mode_s_altitude_and_identity_replies() {
+        let altitude = decode_mode_s_frame(bits("2000171806A983"), 56)
+            .expect("DF4 altitude reply should decode");
+        assert_eq!(altitude.icao, "4CA7E8");
+        assert_eq!(altitude.altitude, Some(36000));
+
+        let identity = decode_mode_s_frame(bits("2A00516D492B80"), 56)
+            .expect("DF5 identity reply should decode");
+        assert_eq!(identity.icao, "510AF9");
+        assert_eq!(identity.squawk.as_deref(), Some("0356"));
+    }
+
+    #[test]
+    fn decodes_mode_s_all_call_and_comm_b_identification() {
+        let all_call = decode_mode_s_frame(bits("5D48AE83EB46B7"), 56)
+            .expect("DF11 all-call reply should decode");
+        assert_eq!(all_call.icao, "48AE83");
+        assert_eq!(all_call.callsign, None);
+
+        let comm_b = decode_mode_s_frame(bits("A0001838201584F23468207CDFA5"), 112)
+            .expect("DF20 Comm-B altitude reply should decode");
+        assert_eq!(comm_b.icao, "40655A");
+        assert_eq!(comm_b.altitude, Some(38000));
+        assert_eq!(comm_b.callsign.as_deref(), Some("EXS2MF"));
     }
 
     #[test]

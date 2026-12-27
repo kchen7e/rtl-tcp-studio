@@ -16,6 +16,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { AircraftTable } from '../AircraftTable'
+import { OtherContactsTable } from '../OtherContactsTable'
 import { RadarCanvas } from '../RadarCanvas'
 import type { Plane, PlanesResponse, UnitSystem } from '../types'
 
@@ -91,6 +92,12 @@ export function FlightModule() {
   const statusMessage = hasLoaded
     ? `Tracking ${planes.length} aircraft · 2+ messages · stale after 8s · expires at 60s`
     : 'Scanning aircraft window…'
+  const positionedPlanes = planes.filter(
+    (plane) => plane.latitude != null && plane.longitude != null,
+  )
+  const otherPlanes = planes.filter(
+    (plane) => plane.latitude == null || plane.longitude == null,
+  )
 
   return (
     <main className="flex min-h-0 flex-1 flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_clamp(400px,32vw,440px)]">
@@ -99,7 +106,7 @@ export function FlightModule() {
         aria-label="Radar scope"
       >
         <RadarCanvas
-          planes={planes}
+          planes={positionedPlanes}
           rangeKm={rangeKm}
           selectedIcao={selectedIcao}
           unitSystem={unitSystem}
@@ -180,12 +187,21 @@ export function FlightModule() {
         )}
 
         <AircraftTable
-          planes={planes}
+          planes={positionedPlanes}
           selectedIcao={selectedIcao}
           hasLoaded={hasLoaded}
           unitSystem={unitSystem}
+          emptyTitle="No positioned aircraft yet"
+          emptyDescription={
+            otherPlanes.length > 0
+              ? 'Contacts without a position are listed below.'
+              : 'Aircraft with a position will appear here automatically.'
+          }
           onSelect={toggleSelection}
         />
+        {otherPlanes.length > 0 && (
+          <OtherContactsTable planes={otherPlanes} unitSystem={unitSystem} />
+        )}
       </aside>
     </main>
   )

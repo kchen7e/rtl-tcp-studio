@@ -104,13 +104,20 @@ Squitter and ICAO-addressed DF18 variants, the decoder extracts:
 Other DF17 message types — aircraft status, target state, operational status
 and reserved types — are accepted but currently produce only the ICAO identity.
 DF18 coarse TIS-B positions and addresses flagged as non-ICAO are skipped.
-Legacy Mode-S DF4/DF5/DF11 replies are not decoded.
 
-The Flight header shows the receiver settings: 1,090 MHz, PPM (pulse-position
-modulation), 2.0 MSPS and 49.6 dB manual gain. The traffic table has an
-Imperial/Metric units toggle; metric shows altitude in metres and groundspeed
-in km/h (distance remains in km). Its badge and format list come from the
-active tracking type and currently show ADS-B (1090ES) with DF17/DF18.
+The same 1,090 MHz stream is also decoded as standard Mode S: DF4 provides
+altitude, DF5 provides the transponder squawk, DF11 provides the ICAO address,
+and DF20/DF21 provide altitude, squawk and Comm-B identification when available.
+These replies have no position, so they add altitude/squawk to an existing
+aircraft or appear in the **Other contacts** table below Traffic. The radar only
+plots aircraft with a position.
+
+The Flight header shows the active 1,090 MHz profile. Its info icon reveals the
+receiver details on hover or keyboard focus: 1,090 MHz, PPM (pulse-position
+modulation), 2.0 MSPS, 49.6 dB manual gain, ADS-B DF17/DF18 and Mode S
+DF4/DF5/DF11/DF20/DF21. The traffic table has an Imperial/Metric units toggle;
+metric shows altitude in metres and groundspeed in km/h (distance remains in
+km).
 
 ## Tracking types and protocol registry
 
@@ -125,14 +132,15 @@ The registry currently contains:
 | Tracking type | Formats | Status |
 | --- | --- | --- |
 | ADS-B (1090ES) | DF17, DF18 | Available |
-| Mode S (Standard) | DF4, DF5, DF11, DF20, DF21 | Decoder not implemented |
+| Mode S (Standard) | DF4, DF5, DF11, DF20, DF21 | Available; no position |
 | MLAT (Multilateration) | Borrowed DF4/DF5/DF11 replies | Needs multiple time-synchronised receivers |
 | Mode A/C (Legacy) | Mode A squawk and Mode C altitude pulses | Pulse decoder not implemented |
 | UAT (978 MHz) | Universal Access Transceiver | Needs a 978 MHz UAT-capable receiver and decoder |
 
-Only ADS-B 1090ES is wired to the tuner in this build. The registry is exposed
-at `GET /api/tracking/types` so a selector can be added without putting protocol
-details in the hardware worker.
+The 1,090 MHz profile decodes ADS-B and Mode S Standard together from one
+tuner. Mode A/C, MLAT and UAT remain unavailable. The registry is exposed at
+`GET /api/tracking/types` so a profile selector can be added without putting
+protocol details in the hardware worker.
 
 Supported demodulation modes are WFM, NFM, AM, USB, LSB, CW and analogue PM.
 Audio is mono 48 kHz PCM streamed over a WebSocket. Demodulation is analogue

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Activity, Radar, RadioTower } from 'lucide-react'
+import { Activity, Info, Radar, RadioTower } from 'lucide-react'
 
 import {
   Alert,
@@ -47,8 +47,8 @@ const DEFAULT_RADIO_SETTINGS: RadioSettings = {
   noise_suppression: false,
 }
 
-const FLIGHT_ADSB_DETAIL =
-  '1,090 MHz · PPM (pulse-position modulation) · 2.0 MSPS (megasamples per second) · manual gain 49.6 dB · DF17/DF18'
+const FLIGHT_1090_DETAIL =
+  '1,090 MHz · PPM (pulse-position modulation) · 2.0 MSPS (megasamples per second) · manual gain 49.6 dB · ADS-B DF17/DF18 · Mode S DF4/DF5/DF11/DF20/DF21'
 
 type ModuleId = 'flight' | 'radio' | 'spectrum'
 
@@ -140,12 +140,11 @@ function App() {
   }
 
   const sdrEnabled = receiverStatus?.sdr_enabled ?? false
-  const flightTrackingLabel =
-    receiverStatus?.tracking.name ?? 'ADS-B (1090ES)'
+  const flightTrackingLabel = receiverStatus?.tracking.name ?? '1090 MHz'
   const headerStatus = switching
     ? 'Switching…'
     : activeModule === 'flight'
-      ? `${flightTrackingLabel} mode`
+      ? flightTrackingLabel
       : `${getModulationOption(radioConfig.modulation).label} · ${formatFrequency(radioConfig.frequency_hz)}`
 
   return (
@@ -185,17 +184,33 @@ function App() {
         </TabsList>
 
         <div className="order-2 ml-auto flex max-w-[62vw] flex-none flex-col items-end gap-1 sm:order-none sm:max-w-[52vw]">
-          <Badge
-            variant="outline"
-            className="max-w-[52vw] truncate border-primary/30 bg-primary/10 font-mono text-primary"
-          >
-            {headerStatus}
-          </Badge>
-          {activeModule === 'flight' && !switching && (
-            <p className="text-right text-[10px] leading-snug text-muted-foreground">
-              {FLIGHT_ADSB_DETAIL}
-            </p>
-          )}
+          <div className="flex items-center gap-1.5">
+            <Badge
+              variant="outline"
+              className="max-w-[52vw] truncate border-primary/30 bg-primary/10 font-mono text-primary"
+            >
+              {headerStatus}
+            </Badge>
+            {activeModule === 'flight' && !switching && (
+              <span className="group relative inline-flex">
+                <button
+                  type="button"
+                  className="inline-flex size-5 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  aria-label="Show 1090 MHz receiver details"
+                  aria-describedby="flight-receiver-details"
+                >
+                  <Info className="size-3.5" aria-hidden="true" />
+                </button>
+                <span
+                  id="flight-receiver-details"
+                  role="tooltip"
+                  className="pointer-events-none invisible absolute top-full right-0 z-50 mt-2 w-max max-w-[min(90vw,34rem)] rounded-md border border-border bg-[#111c33] px-3 py-2 text-left text-[11px] leading-snug font-normal text-muted-foreground opacity-0 shadow-xl transition-opacity group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
+                >
+                  {FLIGHT_1090_DETAIL}
+                </span>
+              </span>
+            )}
+          </div>
         </div>
       </header>
 
