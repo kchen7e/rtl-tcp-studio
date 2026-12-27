@@ -253,17 +253,15 @@ references such as Brisbane and Surfers Paradise remain at their absolute
 coordinates. The header location control shows the current position source and
 opens the location settings popover.
 
-- **Use my location** requests browser geolocation and follows it with
-  `watchPosition()` while the page remains open. Each fix updates the radar
-  origin and aircraft distances immediately. Changing the display position does
-  not retune the SDR.
-- **Manual coordinates** override live tracking. Latitude must be between -90
-  and 90 degrees and longitude between -180 and 180 degrees.
-- The last manual or live position is saved in browser `localStorage`. After a
-  reload, a saved live position is labelled **Last known** and watching does
-  not resume until **Use my location** is selected again.
-- **Stop following** ends live updates but keeps the last known coordinates.
-  **Reset** restores the Coomera fallback.
+- **Use my location** requests one current position from the browser with
+  `getCurrentPosition()` and applies it once. It does not watch or track the
+  device; select it again to refresh the coordinates. Changing the display
+  position does not retune the SDR.
+- **Manual coordinates** override the device position. Latitude must be between
+  -90 and 90 degrees and longitude between -180 and 180 degrees.
+- The last device or manual position is saved in browser `localStorage`. After a
+  reload it is labelled **Last known**.
+- **Reset** restores the Coomera fallback.
 - The location is kept in the browser and is not sent to the backend.
 
 Browser geolocation needs permission and a secure context. `http://127.0.0.1`

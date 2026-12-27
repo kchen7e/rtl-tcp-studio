@@ -2,7 +2,7 @@ export type TrailPoint = [latitude: number, longitude: number, timestamp: number
 
 export type ObserverLocationSource =
   | 'default'
-  | 'live'
+  | 'current'
   | 'manual'
   | 'remembered'
 

@@ -7,12 +7,10 @@ const STORAGE_KEY = 'rtl-adsb.observer-location'
 
 export interface ObserverLocationController {
   location: ObserverLocation
-  following: boolean
   requesting: boolean
   error: string | null
   isSupported: boolean
-  startFollowing: () => void
-  stopFollowing: () => void
+  readCurrentLocation: () => void
   setManualLocation: (latitude: number, longitude: number) => string | null
   resetLocation: () => void
 }
@@ -63,7 +61,8 @@ function loadStoredLocation(): ObserverLocation {
 
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY)
-    return raw ? (parseStoredLocation(raw) ?? DEFAULT_OBSERVER_LOCATION) : DEFAULT_OBSERVER_LOCATION
+    if (!raw) return DEFAULT_OBSERVER_LOCATION
+    return parseStoredLocation(raw) ?? DEFAULT_OBSERVER_LOCATION
   } catch {
     return DEFAULT_OBSERVER_LOCATION
   }
@@ -100,77 +99,53 @@ function geolocationErrorMessage(error: GeolocationPositionError): string {
   if (error.code === 3) {
     return 'The location request timed out. Try again or enter coordinates manually.'
   }
-  return 'Live location failed. Try again or enter coordinates manually.'
+  return 'The current location could not be read. Enter coordinates manually.'
 }
 
 export function useObserverLocation(): ObserverLocationController {
   const [location, setLocation] = useState<ObserverLocation>(loadStoredLocation)
-  const [following, setFollowing] = useState(false)
   const [requesting, setRequesting] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const locationRef = useRef(location)
-  const watchIdRef = useRef<number | null>(null)
-  const watchGenerationRef = useRef(0)
+  const requestGenerationRef = useRef(0)
 
   const applyLocation = useCallback((next: ObserverLocation) => {
-    locationRef.current = next
     setLocation(next)
     persistLocation(next)
   }, [])
 
-  const clearWatch = useCallback(() => {
-    watchGenerationRef.current += 1
-    if (watchIdRef.current != null) {
-      if (typeof navigator !== 'undefined' && 'geolocation' in navigator) {
-        navigator.geolocation.clearWatch(watchIdRef.current)
-      }
-      watchIdRef.current = null
-    }
-  }, [])
+  useEffect(
+    () => () => {
+      requestGenerationRef.current += 1
+    },
+    [],
+  )
 
-  useEffect(() => clearWatch, [clearWatch])
-
-  const stopFollowing = useCallback(() => {
-    clearWatch()
-    setFollowing(false)
-    setRequesting(false)
-    setError(null)
-
-    if (locationRef.current.source === 'live') {
-      applyLocation({ ...locationRef.current, source: 'remembered' })
-    }
-  }, [applyLocation, clearWatch])
-
-  const startFollowing = useCallback(() => {
+  const readCurrentLocation = useCallback(() => {
     if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
       setError(
-        'Live location is not supported by this browser. Enter coordinates manually.',
+        'Current location is not supported by this browser. Enter coordinates manually.',
       )
       return
     }
     if (!window.isSecureContext) {
       setError(
-        'Live location needs HTTPS or localhost. Enter coordinates manually, or serve the UI over HTTPS.',
+        'Reading the current location needs HTTPS or localhost. Enter coordinates manually, or serve the UI over HTTPS.',
       )
       return
     }
 
-    clearWatch()
-    const generation = watchGenerationRef.current
+    const generation = ++requestGenerationRef.current
     setError(null)
     setRequesting(true)
-    setFollowing(false)
 
     try {
-      const watchId = navigator.geolocation.watchPosition(
+      navigator.geolocation.getCurrentPosition(
         (position) => {
-          if (watchGenerationRef.current !== generation) return
+          if (requestGenerationRef.current !== generation) return
 
           const { latitude, longitude, accuracy } = position.coords
           if (!isValidCoordinates(latitude, longitude)) {
-            clearWatch()
             setRequesting(false)
-            setFollowing(false)
             setError(
               'The device returned an invalid location. Try again or enter coordinates manually.',
             )
@@ -182,43 +157,31 @@ export function useObserverLocation(): ObserverLocationController {
             longitude,
             accuracyMetres:
               Number.isFinite(accuracy) && accuracy >= 0 ? accuracy : null,
-            source: 'live',
+            source: 'current',
           })
           setRequesting(false)
-          setFollowing(true)
           setError(null)
         },
         (geoError) => {
-          if (watchGenerationRef.current !== generation) return
+          if (requestGenerationRef.current !== generation) return
 
-          clearWatch()
           setRequesting(false)
-          setFollowing(false)
-          if (locationRef.current.source === 'live') {
-            applyLocation({ ...locationRef.current, source: 'remembered' })
-          }
           setError(geolocationErrorMessage(geoError))
         },
         {
           enableHighAccuracy: true,
-          maximumAge: 5_000,
+          maximumAge: 0,
           timeout: 20_000,
         },
       )
-
-      if (watchGenerationRef.current !== generation) {
-        navigator.geolocation.clearWatch(watchId)
-      } else {
-        watchIdRef.current = watchId
-      }
     } catch {
+      if (requestGenerationRef.current !== generation) return
       setRequesting(false)
-      setFollowing(false)
       setError(
-        'Live location could not be started. Enter coordinates manually.',
+        'The current location could not be read. Enter coordinates manually.',
       )
     }
-  }, [applyLocation, clearWatch])
+  }, [applyLocation])
 
   const setManualLocation = useCallback(
     (latitude: number, longitude: number): string | null => {
@@ -226,8 +189,7 @@ export function useObserverLocation(): ObserverLocationController {
         return 'Latitude must be between -90 and 90, and longitude between -180 and 180.'
       }
 
-      clearWatch()
-      setFollowing(false)
+      requestGenerationRef.current += 1
       setRequesting(false)
       setError(null)
       applyLocation({
@@ -238,26 +200,23 @@ export function useObserverLocation(): ObserverLocationController {
       })
       return null
     },
-    [applyLocation, clearWatch],
+    [applyLocation],
   )
 
   const resetLocation = useCallback(() => {
-    clearWatch()
-    setFollowing(false)
+    requestGenerationRef.current += 1
     setRequesting(false)
     setError(null)
     applyLocation(DEFAULT_OBSERVER_LOCATION)
-  }, [applyLocation, clearWatch])
+  }, [applyLocation])
 
   return {
     location,
-    following,
     requesting,
     error,
     isSupported:
       typeof navigator !== 'undefined' && 'geolocation' in navigator,
-    startFollowing,
-    stopFollowing,
+    readCurrentLocation,
     setManualLocation,
     resetLocation,
   }

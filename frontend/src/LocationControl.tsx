@@ -45,8 +45,8 @@ function formatAccuracy(accuracyMetres: number | null): string | null {
 
 function locationSourceLabel(location: ObserverLocation): string {
   switch (location.source) {
-    case 'live':
-      return 'Live location'
+    case 'current':
+      return 'Current device location'
     case 'manual':
       return 'Manual location'
     case 'remembered':
@@ -58,12 +58,12 @@ function locationSourceLabel(location: ObserverLocation): string {
 
 function locationSummary(
   location: ObserverLocation,
-  following: boolean,
   requesting: boolean,
 ): string {
   if (requesting) return 'Locating…'
-  if (following) return 'Live'
   switch (location.source) {
+    case 'current':
+      return 'Current'
     case 'manual':
       return 'Manual'
     case 'remembered':
@@ -78,12 +78,12 @@ interface LocationControlProps {
 }
 
 export function LocationControl({ controller }: LocationControlProps) {
-  const { location, following, requesting, error, isSupported } = controller
+  const { location, requesting, error, isSupported } = controller
   const [open, setOpen] = useState(false)
   const [latitude, setLatitude] = useState(formatCoordinate(location.latitude))
   const [longitude, setLongitude] = useState(formatCoordinate(location.longitude))
   const [formError, setFormError] = useState<string | null>(null)
-  const summary = locationSummary(location, following, requesting)
+  const summary = locationSummary(location, requesting)
   const accuracy = formatAccuracy(location.accuracyMetres)
 
   const handleOpenChange = (nextOpen: boolean) => {
@@ -160,24 +160,13 @@ export function LocationControl({ controller }: LocationControlProps) {
           </div>
 
           <div className="mt-3">
-            {following ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="w-full"
-                onClick={controller.stopFollowing}
-              >
-                <LocateFixed aria-hidden="true" />
-                Stop following live location
-              </Button>
-            ) : isSupported ? (
+            {isSupported ? (
               <Button
                 type="button"
                 size="sm"
                 className="w-full"
                 disabled={requesting}
-                onClick={controller.startFollowing}
+                onClick={controller.readCurrentLocation}
               >
                 {requesting ? (
                   <LoaderCircle className="animate-spin" aria-hidden="true" />
@@ -188,7 +177,7 @@ export function LocationControl({ controller }: LocationControlProps) {
               </Button>
             ) : (
               <p className="text-[11px] leading-snug text-muted-foreground">
-                Live location is not supported by this browser. Enter
+                Current location is not supported by this browser. Enter
                 coordinates manually below.
               </p>
             )}
