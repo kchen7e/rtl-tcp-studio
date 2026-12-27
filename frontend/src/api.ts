@@ -14,7 +14,7 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
   })
 
   if (!response.ok) {
-    let message = `Radar API returned HTTP ${response.status}`
+    let message = `Receiver API returned HTTP ${response.status}`
     try {
       const payload = (await response.json()) as { error?: unknown }
       if (typeof payload.error === 'string') message = payload.error
@@ -61,6 +61,12 @@ export function setRadioSettings(
 
 export function activateRadar(): Promise<ReceiverStatus> {
   return apiRequest<ReceiverStatus>('/api/radar/activate', {
+    method: 'POST',
+  })
+}
+
+export function activateMaritime(): Promise<ReceiverStatus> {
+  return apiRequest<ReceiverStatus>('/api/maritime/activate', {
     method: 'POST',
   })
 }

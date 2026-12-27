@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Activity, Info, Radar, RadioTower } from 'lucide-react'
+import { Activity, Info, Radar, RadioTower, Ship } from 'lucide-react'
 
 import {
   Alert,
@@ -14,6 +14,7 @@ import {
   TabsTrigger,
 } from '@/components/ui/tabs'
 import {
+  activateMaritime,
   activateRadar,
   fetchReceiverStatus,
   setRadioModulation,
@@ -21,6 +22,7 @@ import {
   tuneRadio,
 } from './api'
 import { FlightModule } from './modules/FlightModule'
+import { MaritimeModule } from './modules/MaritimeModule'
 import { RadioModule } from './modules/RadioModule'
 import { SpectrumModule } from './modules/SpectrumModule'
 import {
@@ -31,6 +33,7 @@ import type {
   Modulation,
   RadioConfig,
   RadioSettings,
+  ReceiverMode,
   ReceiverStatus,
 } from './types'
 
@@ -50,7 +53,16 @@ const DEFAULT_RADIO_SETTINGS: RadioSettings = {
 const FLIGHT_1090_DETAIL =
   '1,090 MHz · PPM (pulse-position modulation) · 2.0 MSPS (megasamples per second) · manual gain 49.6 dB · ADS-B DF17/DF18 · Mode S DF4/DF5/DF11/DF20/DF21'
 
-type ModuleId = 'flight' | 'radio' | 'spectrum'
+const MARITIME_AIS_DETAIL =
+  '162.000 MHz centre · 2.4 MSPS (megasamples per second) · AIS (Automatic Identification System) channels A and B at 161.975 and 162.025 MHz · 9,600 bit/s GMSK (Gaussian minimum shift keying) · automatic gain'
+
+type ModuleId = 'flight' | 'maritime' | 'radio' | 'spectrum'
+
+function modeForModule(module: ModuleId): ReceiverMode {
+  if (module === 'flight') return 'radar'
+  if (module === 'maritime') return 'maritime'
+  return 'radio'
+}
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : 'The receiver could not switch mode.'
@@ -76,6 +88,7 @@ function App() {
         setRadioConfig(status.radio)
         setRadioSettings(status.settings)
         if (status.mode === 'radio') setActiveModule('radio')
+        else if (status.mode === 'maritime') setActiveModule('maritime')
       })
       .catch((error: unknown) => {
         if (!cancelled) setSwitchError(errorText(error))
@@ -113,21 +126,20 @@ function App() {
 
     setSwitchError(null)
 
-    if (nextModule !== 'flight' && receiverStatus?.mode === 'radio') {
+    const targetMode = modeForModule(nextModule)
+    if (receiverStatus?.mode === targetMode) {
       setActiveModule(nextModule)
-      return
-    }
-    if (nextModule === 'flight' && receiverStatus?.mode === 'radar') {
-      setActiveModule('flight')
       return
     }
 
     setSwitching(true)
     try {
       const status =
-        nextModule === 'flight'
+        targetMode === 'radar'
           ? await activateRadar()
-          : await tuneRadio(radioConfig)
+          : targetMode === 'maritime'
+            ? await activateMaritime()
+            : await tuneRadio(radioConfig)
       setReceiverStatus(status)
       setRadioConfig(status.radio)
       setRadioSettings(status.settings)
@@ -145,7 +157,15 @@ function App() {
     ? 'Switching…'
     : activeModule === 'flight'
       ? flightTrackingLabel
-      : `${getModulationOption(radioConfig.modulation).label} · ${formatFrequency(radioConfig.frequency_hz)}`
+      : activeModule === 'maritime'
+        ? 'AIS · channels A/B'
+        : `${getModulationOption(radioConfig.modulation).label} · ${formatFrequency(radioConfig.frequency_hz)}`
+  const receiverDetail =
+    activeModule === 'flight'
+      ? FLIGHT_1090_DETAIL
+      : activeModule === 'maritime'
+        ? MARITIME_AIS_DETAIL
+        : null
 
   return (
     <Tabs
@@ -163,7 +183,7 @@ function App() {
               Coomera SDR
             </h1>
             <p className="text-[11px] leading-snug text-muted-foreground max-sm:text-[10px]">
-              ADS-B radar · FM/AM radio · RF spectrum
+              ADS-B radar · AIS maritime · FM/AM radio · RF spectrum
             </p>
           </div>
         </div>
@@ -172,6 +192,10 @@ function App() {
           <TabsTrigger value="flight" disabled={switching} className="gap-1 px-2 text-[11px] sm:gap-1.5 sm:px-3 sm:text-sm">
             <Radar className="hidden sm:block" aria-hidden="true" />
             Flight
+          </TabsTrigger>
+          <TabsTrigger value="maritime" disabled={switching} className="gap-1 px-2 text-[11px] sm:gap-1.5 sm:px-3 sm:text-sm">
+            <Ship className="hidden sm:block" aria-hidden="true" />
+            Maritime
           </TabsTrigger>
           <TabsTrigger value="radio" disabled={switching} className="gap-1 px-2 text-[11px] sm:gap-1.5 sm:px-3 sm:text-sm">
             <RadioTower className="hidden sm:block" aria-hidden="true" />
@@ -191,22 +215,26 @@ function App() {
             >
               {headerStatus}
             </Badge>
-            {activeModule === 'flight' && !switching && (
+            {receiverDetail && !switching && (
               <span className="group relative inline-flex">
                 <button
                   type="button"
                   className="inline-flex size-5 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  aria-label="Show 1090 MHz receiver details"
-                  aria-describedby="flight-receiver-details"
+                  aria-label={
+                    activeModule === 'maritime'
+                      ? 'Show AIS receiver details'
+                      : 'Show 1090 MHz receiver details'
+                  }
+                  aria-describedby="receiver-details"
                 >
                   <Info className="size-3.5" aria-hidden="true" />
                 </button>
                 <span
-                  id="flight-receiver-details"
+                  id="receiver-details"
                   role="tooltip"
                   className="pointer-events-none invisible absolute top-full right-0 z-50 mt-2 w-max max-w-[min(90vw,34rem)] rounded-md border border-border bg-[#111c33] px-3 py-2 text-left text-[11px] leading-snug font-normal text-muted-foreground opacity-0 shadow-xl transition-opacity group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
                 >
-                  {FLIGHT_1090_DETAIL}
+                  {receiverDetail}
                 </span>
               </span>
             )}
@@ -228,6 +256,13 @@ function App() {
         className="m-0 flex min-h-0 flex-1 flex-col overflow-hidden"
       >
         <FlightModule />
+      </TabsContent>
+
+      <TabsContent
+        value="maritime"
+        className="m-0 flex min-h-0 flex-1 flex-col overflow-y-auto"
+      >
+        <MaritimeModule sdrEnabled={sdrEnabled} />
       </TabsContent>
 
       <TabsContent

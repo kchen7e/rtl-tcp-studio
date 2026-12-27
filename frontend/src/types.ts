@@ -25,6 +25,38 @@ export interface PlanesResponse {
   planes: Plane[]
 }
 
+export type ContactKind = 'vessel' | 'aid_to_navigation'
+
+export interface Vessel {
+  mmsi: number
+  kind: ContactKind
+  name: string | null
+  callsign: string | null
+  imo_number: number | null
+  destination: string | null
+  ship_type: string | null
+  navigation_status: string | null
+  latitude: number | null
+  longitude: number | null
+  speed_over_ground_knots: number | null
+  course_over_ground_degrees: number | null
+  heading_degrees: number | null
+  length_metres: number | null
+  beam_metres: number | null
+  msgs: number
+  first_seen: number
+  last_seen: number
+  age_sec: number
+  stale: boolean
+}
+
+export interface VesselsResponse {
+  count: number
+  active_secs: number
+  expiry_secs: number
+  vessels: Vessel[]
+}
+
 export type Modulation = 'wfm' | 'nfm' | 'am' | 'usb' | 'lsb' | 'cw' | 'pm'
 
 export interface RadioConfig {
@@ -40,7 +72,7 @@ export interface RadioSettings {
   noise_suppression: boolean
 }
 
-export type ReceiverMode = 'radar' | 'radio'
+export type ReceiverMode = 'radar' | 'maritime' | 'radio'
 
 export interface TrackingTypeInfo {
   id: string

@@ -46,10 +46,11 @@ export function RadioModule({
     <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-4 p-4 sm:p-6">
       <Alert className="border-primary/20 bg-primary/5">
         <RadioTower aria-hidden="true" />
-        <AlertTitle>One tuner, two receivers</AlertTitle>
+        <AlertTitle>One tuner, exclusive modes</AlertTitle>
         <AlertDescription>
-          Radio and Spectrum pause ADS-B reception while the current RTL-SDR is
-          tuned away from 1090 MHz. Returning to Flight restores the radar.
+          Flight, Maritime and Radio/Spectrum share one RTL-SDR. Tuning the radio
+          pauses ADS-B and AIS reception; returning to Flight or Maritime
+          restores that receiver.
         </AlertDescription>
       </Alert>
 
