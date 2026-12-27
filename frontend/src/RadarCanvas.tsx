@@ -1,17 +1,19 @@
 import { useEffect, useRef } from 'react'
 import { LANDMARKS, toKilometres } from './radar-geometry'
-import type { Plane } from './types'
+import type { Plane, UnitSystem } from './types'
 
 interface RadarCanvasProps {
   planes: Plane[]
   rangeKm: number
   selectedIcao: string | null
+  unitSystem: UnitSystem
 }
 
 export function RadarCanvas({
   planes,
   rangeKm,
   selectedIcao,
+  unitSystem,
 }: RadarCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
 
@@ -137,8 +139,14 @@ export function RadarCanvas({
 
         context.fillStyle = isSelected ? '#fef08a' : '#f8fafc'
         context.font = 'bold 11px sans-serif'
+        const altitude =
+          plane.altitude == null
+            ? '?'
+            : unitSystem === 'metric'
+              ? `${Math.round(plane.altitude * 0.3048)} m`
+              : `${plane.altitude.toLocaleString('en-GB')} ft`
         context.fillText(
-          `${plane.callsign || plane.icao} (${plane.altitude ?? '?'}ft)`,
+          `${plane.callsign || plane.icao} (${altitude})`,
           planeX + 9,
           planeY - 3,
         )
@@ -155,7 +163,7 @@ export function RadarCanvas({
       resizeObserver.disconnect()
       window.removeEventListener('resize', draw)
     }
-  }, [planes, rangeKm, selectedIcao])
+  }, [planes, rangeKm, selectedIcao, unitSystem])
 
   return (
     <canvas

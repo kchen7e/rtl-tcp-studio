@@ -9,12 +9,13 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { toKilometres } from './radar-geometry'
-import type { Plane } from './types'
+import type { Plane, UnitSystem } from './types'
 
 interface AircraftTableProps {
   planes: Plane[]
   selectedIcao: string | null
   hasLoaded: boolean
+  unitSystem: UnitSystem
   onSelect: (icao: string) => void
 }
 
@@ -25,8 +26,10 @@ export function AircraftTable({
   planes,
   selectedIcao,
   hasLoaded,
+  unitSystem,
   onSelect,
 }: AircraftTableProps) {
+  const metric = unitSystem === 'metric'
   if (!hasLoaded && planes.length === 0) {
     return (
       <div
@@ -58,7 +61,9 @@ export function AircraftTable({
         <TableHeader>
           <TableRow className="border-border hover:bg-transparent">
             <TableHead className={HEAD_CLASS}>Flight</TableHead>
-            <TableHead className={`${HEAD_CLASS} text-right`}>Alt (ft)</TableHead>
+            <TableHead className={`${HEAD_CLASS} text-right`}>
+              Alt ({metric ? 'm' : 'ft'})
+            </TableHead>
             <TableHead className={`${HEAD_CLASS} hidden text-right sm:table-cell`}>
               Spd
             </TableHead>
@@ -109,14 +114,16 @@ export function AircraftTable({
                 </TableCell>
                 <TableCell className={`${CELL_CLASS} text-right`}>
                   {plane.altitude != null
-                    ? plane.altitude.toLocaleString('en-GB')
+                    ? Math.round(
+                        plane.altitude * (metric ? 0.3048 : 1),
+                      ).toLocaleString('en-GB')
                     : '-'}
                 </TableCell>
                 <TableCell
                   className={`${CELL_CLASS} hidden text-right sm:table-cell`}
                 >
                   {plane.groundspeed != null
-                    ? `${plane.groundspeed} kt`
+                    ? `${metric ? Math.round(plane.groundspeed * 1.852) : plane.groundspeed} ${metric ? 'km/h' : 'kt'}`
                     : '-'}
                 </TableCell>
                 <TableCell

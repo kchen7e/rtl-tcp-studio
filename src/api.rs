@@ -222,7 +222,7 @@ mod tests {
         let payload: Value = serde_json::from_slice(&body).unwrap();
 
         assert_eq!(payload["count"], 0);
-        assert_eq!(payload["window_mins"], 30);
+        assert_eq!(payload["window_mins"], 5);
         assert_eq!(payload["planes"], json!([]));
     }
 

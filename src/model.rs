@@ -2,8 +2,8 @@ use serde::Serialize;
 
 pub const REFERENCE_LAT: f64 = -27.86; // Coomera, QLD
 pub const REFERENCE_LON: f64 = 153.31;
-pub const WINDOW_SECONDS: f64 = 30.0 * 60.0;
-pub const WINDOW_MINUTES: u64 = 30;
+pub const WINDOW_SECONDS: f64 = 5.0 * 60.0;
+pub const WINDOW_MINUTES: u64 = 5;
 pub const MIN_VISIBLE_MESSAGES: u64 = 2;
 
 pub const POSITION_RADIUS_DEGREES: f64 = 4.5;

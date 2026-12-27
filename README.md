@@ -3,12 +3,14 @@
 A local software-defined radio with a Rust/Axum backend and a Vite/React frontend
 using Tailwind CSS and shadcn/ui. It has three browser modules:
 
-- **Flight** — 1090 MHz ADS-B decoding, radar and aircraft table
+- **Flight** — 1,090 MHz ADS-B (Automatic Dependent Surveillance–Broadcast)
+  decoding, radar and aircraft table
 - **Radio** — tuner, live browser audio and the searchable frequency directory
 - **Spectrum** — live FFT spectrum and waterfall with click-to-tune
 
-Axum receives IQ data from `rtl_tcp`, performs decoding and DSP, and serves the
-static Vite bundle. The browser handles the interface and Canvas drawing.
+Axum receives IQ (in-phase and quadrature) data from `rtl_tcp`, performs
+decoding and DSP (digital signal processing), and serves the static Vite bundle.
+The browser handles the interface and Canvas drawing.
 
 ## Requirements
 
@@ -38,9 +40,9 @@ Open <http://127.0.0.1:8000>. Vite has already emitted `frontend/dist`; Axum
 serves those files directly, so no Node process is needed at runtime.
 
 The backend launches `rtl_tcp` on startup and stops it on shutdown. Flight mode
-requests 2.0 MSPS at 1090 MHz with manual gain set to 49.6 dB. Radio and Spectrum
-use 1.2 MSPS with automatic gain by default; tuner gain can be switched to a
-manual step in the reception settings.
+requests 2.0 MSPS (megasamples per second) at 1,090 MHz with manual gain set to
+49.6 dB. Radio and Spectrum use 1.2 MSPS with automatic gain by default; tuner
+gain can be switched to a manual step in the reception settings.
 
 To try the UI or API without an SDR receiver:
 
@@ -71,14 +73,33 @@ including the audio and spectrum WebSockets.
 There is one tuner and therefore one receive mode at a time. Flight uses the
 RTL-SDR at 1090 MHz; Radio and Spectrum retune the same dongle to the selected
 frequency. Switching to Radio or Spectrum pauses ADS-B reception. Returning to
-Flight restarts the 1090 MHz worker. Aircraft previously received remain in the
-30-minute window, but their ages continue to increase while the radar is paused.
+Flight restarts the 1090 MHz worker. An aircraft stays in the 5-minute window
+from its last message; continuing messages keep it active, while its age rises
+when the radar is paused or packets stop.
 
 Only contacts with at least two received messages are shown. Single-message DF17
-frames are kept in memory for the window, so a second message promotes them to
-the table, but one-off pings and noise do not create ghost rows. The decoder
-currently accepts DF17 Extended Squitter only; legacy DF4/DF5/DF11 replies are
-not decoded.
+(Downlink Format 17) frames are kept in memory for the window, so a second
+message promotes them to the table, but one-off pings and noise do not create
+ghost rows.
+
+Messages are grouped by the aircraft's 24-bit ICAO (International Civil
+Aviation Organization) address, shown as six hexadecimal digits. The callsign is
+not the primary key because it can be absent or change. Within DF17 Extended
+Squitter, the decoder extracts:
+
+- aircraft identification, type codes 1–4 (callsign)
+- surface position, type codes 5–8 (groundspeed and track only)
+- airborne position, type codes 9–18 and 20–22 (altitude and position)
+- airborne velocity, type code 19, groundspeed subtype (groundspeed and track)
+
+Other DF17 message types — aircraft status, target state, operational status
+and reserved types — are accepted but currently produce only the ICAO identity.
+Legacy Mode-S DF4/DF5/DF11 replies are not decoded.
+
+The Flight header shows the receiver settings: 1,090 MHz, PPM (pulse-position
+modulation), 2.0 MSPS and 49.6 dB manual gain. The traffic table has an
+Imperial/Metric units toggle; metric shows altitude in metres and groundspeed
+in km/h (distance remains in km).
 
 Supported demodulation modes are WFM, NFM, AM, USB, LSB, CW and analogue PM.
 Audio is mono 48 kHz PCM streamed over a WebSocket. Demodulation is analogue
@@ -91,7 +112,8 @@ not change the frequency; the **Tune** button commits only the edited frequency.
 The reception settings also apply immediately without retuning:
 
 - **Tuner gain** — automatic or a supported manual RTL-SDR gain step.
-- **Squelch** — mutes audio when the estimated channel SNR stays below the
+- **Squelch** — mutes audio when the estimated channel SNR (signal-to-noise
+  ratio) stays below the
   selected threshold. It uses the centre of the FFT spectrum, with a short hold
   tail to avoid chatter.
 - **Audio bandwidth** — a narrower or mode-default low-pass filter. Available
@@ -169,7 +191,7 @@ station is on air.
 ## API
 
 - `GET /api/health` returns `{"status":"ok"}`.
-- `GET /api/planes` returns the aircraft currently within the 30-minute window
+- `GET /api/planes` returns the aircraft currently within the 5-minute window
   that have at least two messages. The response contains `count`,
   `window_mins`, and a `planes` array. Each plane includes `icao`, `callsign`,
   `altitude`, `latitude`, `longitude`, `groundspeed`, `track`, `msgs`,

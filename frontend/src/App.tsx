@@ -47,6 +47,9 @@ const DEFAULT_RADIO_SETTINGS: RadioSettings = {
   noise_suppression: false,
 }
 
+const FLIGHT_ADSB_DETAIL =
+  '1,090 MHz · PPM (pulse-position modulation) · 2.0 MSPS (megasamples per second) · manual gain 49.6 dB'
+
 type ModuleId = 'flight' | 'radio' | 'spectrum'
 
 function errorText(error: unknown): string {
@@ -179,13 +182,18 @@ function App() {
           </TabsTrigger>
         </TabsList>
 
-        <div className="order-2 ml-auto flex flex-none items-center sm:order-none">
+        <div className="order-2 ml-auto flex max-w-[62vw] flex-none flex-col items-end gap-1 sm:order-none sm:max-w-[52vw]">
           <Badge
             variant="outline"
             className="max-w-[52vw] truncate border-primary/30 bg-primary/10 font-mono text-primary"
           >
             {headerStatus}
           </Badge>
+          {activeModule === 'flight' && !switching && (
+            <p className="text-right text-[10px] leading-snug text-muted-foreground">
+              {FLIGHT_ADSB_DETAIL}
+            </p>
+          )}
         </div>
       </header>
 

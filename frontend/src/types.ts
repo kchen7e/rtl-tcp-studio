@@ -45,6 +45,8 @@ export interface ReceiverStatus {
   sdr_enabled: boolean
 }
 
+export type UnitSystem = 'imperial' | 'metric'
+
 export interface SpectrumFrame {
   center_hz: number
   sample_rate_hz: number
