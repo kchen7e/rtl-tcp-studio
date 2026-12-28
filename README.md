@@ -74,6 +74,58 @@ To try the UI or API without an SDR receiver:
 RADAR_DISABLE_SDR=1 cargo run
 ```
 
+## Tauri desktop app
+
+The repository includes a Tauri v2 desktop shell under `src-tauri/`. It embeds
+the Axum backend in the same process and loads the same UI from
+`http://127.0.0.1:8000`, so the desktop window and an ordinary browser share the
+single-client control lock.
+
+Prerequisites:
+
+- Rust and the Tauri v2 CLI: `cargo install tauri-cli --version "^2"`
+- Node.js and pnpm
+- macOS: Xcode Command Line Tools (system WebKit)
+- Windows: WebView2 runtime and MSVC build tools
+- Linux: WebKitGTK and the usual Tauri system packages
+- A working system `rtl_tcp` for live reception; it is not bundled
+
+Build the app and bundled installer:
+
+```sh
+cargo tauri build
+```
+
+The Tauri hook builds the frontend first. On macOS this produces:
+
+```text
+target/release/bundle/macos/Coomera SDR.app
+target/release/bundle/dmg/Coomera SDR_0.1.0_<arch>.dmg
+```
+
+For a development launch, build the frontend once and run:
+
+```sh
+pnpm --dir frontend run build
+cargo tauri dev
+```
+
+Runtime behaviour:
+
+- The desktop window loads the embedded Axum server at `127.0.0.1:8000`. The
+  built frontend files are bundled as Tauri resources and served from there.
+- The catalogue database is stored in the platform app-data directory, for
+  example `~/Library/Application Support/com.coomera.sdr/catalogue.sqlite3` on
+  macOS. `RADAR_CATALOGUE_DB` overrides it.
+- Closing the window destroys the WebView and releases `/api/control`, but the
+  Tauri process and Axum server remain alive. Use the tray/Dock **Open Coomera
+  SDR** action to recreate the window; a browser can claim the receiver while
+  the window is closed.
+- Tray **Quit Coomera SDR** or the normal application quit shuts down the
+  backend and `rtl_tcp`.
+- `RADAR_ADDR`, `RADAR_DISABLE_SDR` and `RADAR_RTL_TCP_BIN` work as they do for
+  the command-line backend.
+
 ## Development
 
 Run the backend on port 8000:
@@ -497,10 +549,12 @@ pnpm run build
 
 ```text
 src/main.rs           Environment loading, wiring, listener and graceful shutdown
+src/lib.rs            Reusable embedded backend server API
 src/client.rs         Single-client ownership gate and per-tab session token
 src/api/              HTTP/WebSocket/control handlers only (flight, maritime, radio, catalogue, tuner, tracking, control)
 src/tuner/            The single-tuner coordinator: mode switching, workers, shutdown signal
 src/hardware/         App-owned rtl_tcp process, persistent TCP session, sample fan-out and tuning commands
+src-tauri/            Tauri v2 desktop shell, window/tray lifecycle and bundle configuration
 src/flight/           ADS-B/Mode S decoding, ICAO tracking, expiry and the flight worker
   model.rs            Aircraft state, snapshot DTOs and expiry constants
   tracker.rs          ICAO grouping, identity cache, pruning and stale marking

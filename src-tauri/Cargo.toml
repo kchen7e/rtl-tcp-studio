@@ -1,0 +1,23 @@
+[package]
+name = "coomera-sdr-desktop"
+version = "0.1.0"
+description = "Coomera SDR desktop shell"
+edition = "2024"
+
+[lib]
+name = "coomera_sdr_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "coomera-sdr"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+rtl-adsb = { path = ".." }
+tauri = { version = "2", features = ["tray-icon"] }
+tokio = { version = "1.55.0", features = ["rt-multi-thread"] }
+tracing = "0.1"
+url = "2"

@@ -1,6 +1,7 @@
 # Rust build output and local dependency cache
 /target/
 /.cargo-home/
+/src-tauri/gen/
 
 # JavaScript dependencies, build output and package-manager caches
 node_modules/
