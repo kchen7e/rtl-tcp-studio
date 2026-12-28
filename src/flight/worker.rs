@@ -23,6 +23,7 @@ const SAMPLE_COUNT: usize = READ_CHUNK_BYTES / 2;
 
 pub struct WorkerGuard {
     stop: Arc<AtomicBool>,
+    alive: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -34,8 +35,10 @@ impl WorkerGuard {
         reporter: ReceiverIssueReporter,
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
+        let alive = Arc::new(AtomicBool::new(true));
 
         let thread_stop = Arc::clone(&stop);
+        let thread_alive = Arc::clone(&alive);
         let thread = thread::Builder::new()
             .name("sdr-worker".to_owned())
             .spawn(move || {
@@ -45,17 +48,24 @@ impl WorkerGuard {
                 {
                     reporter.error("flight-worker", error);
                 }
+                thread_alive.store(false, Ordering::Release);
             })
             .expect("failed to start the SDR worker thread");
 
         Self {
             stop,
+            alive,
             thread: Some(thread),
         }
     }
 
+    pub fn is_running(&self) -> bool {
+        self.alive.load(Ordering::Acquire)
+    }
+
     fn shutdown_worker(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        self.alive.store(false, Ordering::Release);
 
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();

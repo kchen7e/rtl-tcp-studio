@@ -29,6 +29,8 @@ interface SpectrumModuleProps {
   config: RadioConfig
   settings: RadioSettings
   sdrEnabled: boolean
+  onRetryReceiver: () => void
+  retryingReceiver: boolean
   onTune: (config: RadioConfig) => Promise<void>
   onModulationChange: (modulation: Modulation) => Promise<void>
   onSettingsChange: (settings: RadioSettings) => Promise<void>
@@ -38,6 +40,8 @@ export function SpectrumModule({
   config,
   settings,
   sdrEnabled,
+  onRetryReceiver,
+  retryingReceiver,
   onTune,
   onModulationChange,
   onSettingsChange,
@@ -78,7 +82,11 @@ export function SpectrumModule({
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-4 p-4 sm:p-6">
-      <ReceiverNotice issue={receiverIssue} />
+      <ReceiverNotice
+        issue={receiverIssue}
+        onRetry={onRetryReceiver}
+        retrying={retryingReceiver}
+      />
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 className="text-xl font-semibold tracking-tight">Full spectrum</h2>

@@ -33,7 +33,15 @@ function formatTime(value: Date): string {
   return value.toLocaleTimeString('en-GB', { hour12: false })
 }
 
-export function FlightModule({ observer }: { observer: ObserverLocation }) {
+export function FlightModule({
+  observer,
+  onRetryReceiver,
+  retryingReceiver,
+}: {
+  observer: ObserverLocation
+  onRetryReceiver: () => void
+  retryingReceiver: boolean
+}) {
   const connection = useReceiverConnection()
   const planes = connection.planes?.planes ?? []
   const hasLoaded = connection.planes !== null
@@ -122,7 +130,12 @@ export function FlightModule({ observer }: { observer: ObserverLocation }) {
       </section>
 
       <aside className="flex min-h-0 flex-col overflow-y-auto border-t border-border bg-card p-3.5 max-lg:overflow-visible max-sm:p-3 lg:border-t-0 lg:border-l">
-        <ReceiverNotice issue={receiverIssue} className="mb-2.5" />
+        <ReceiverNotice
+          issue={receiverIssue}
+          className="mb-2.5"
+          onRetry={onRetryReceiver}
+          retrying={retryingReceiver}
+        />
         <div className="mb-2.5 flex items-start justify-between gap-3">
           <div>
             <h2 className="text-base leading-tight font-medium text-primary">Traffic</h2>

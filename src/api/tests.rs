@@ -308,6 +308,27 @@ async fn receiver_status_returns_the_initial_radio_configuration() {
 }
 
 #[tokio::test]
+async fn receiver_retry_endpoint_returns_the_current_status() {
+    let app = test_router(test_controller());
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/receiver/retry")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), 200);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let payload: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(payload["mode"], "radar");
+    assert_eq!(payload["sdr_enabled"], false);
+}
+
+#[tokio::test]
 async fn tune_rejects_an_out_of_range_frequency() {
     let app = test_router(test_controller());
     let response = app

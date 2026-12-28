@@ -54,6 +54,14 @@ the tuning and active worker; it does not open or close the TCP connection, or
 kill and respawn `rtl_tcp`. If the configured port or dongle is already in use,
 the worker reports a startup failure rather than killing an unrelated process.
 
+`rtl_tcp` is resolved from `RADAR_RTL_TCP_BIN` when set; otherwise it is looked
+up in `PATH` and then in common macOS Homebrew/MacPorts and Linux install
+locations. Startup captures recent `rtl_tcp` standard-error output, so
+diagnostics such as `No supported devices found.` are included in the receiver
+error shown in the UI. Activating the current mode retries a failed worker or
+session, and the **Retry receiver** action (or `POST /api/receiver/retry`)
+restarts the hardware for the active mode.
+
 Flight mode requests 2.0 MSPS (megasamples per second) at 1,090 MHz with manual
 gain set to 49.6 dB. Maritime mode requests 2.4 MSPS centred at 162.000 MHz with
 automatic gain to receive both AIS channels. Radio and Spectrum use 1.2 MSPS
@@ -446,6 +454,8 @@ station is on air.
   Flight mode.
 - `POST /api/maritime/activate` stops any Radio or Flight worker and switches to
   Maritime AIS mode.
+- `POST /api/receiver/retry` restarts the active mode's worker and `rtl_tcp`
+  session, publishing the result through the control WebSocket.
 - `GET /api/radio/audio` is a WebSocket of little-endian signed 16-bit mono PCM
   at 48 kHz. It is opened only while playing and uses the `client` query token.
 - `GET /api/catalogue` returns catalogue entries, facets and source status.
@@ -466,6 +476,7 @@ The in-memory aircraft and AIS contact lists reset when the backend restarts.
 | `RADAR_WEB_DIR` | `frontend/dist` | Directory containing the built Vite files |
 | `RADAR_DISABLE_SDR` | unset | Any value disables SDR workers for UI/API development |
 | `RADAR_RTL_TCP_ADDR` | `127.0.0.1:1234` | Loopback address/port for the app-owned `rtl_tcp` bridge |
+| `RADAR_RTL_TCP_BIN` | unset | Explicit `rtl_tcp` executable path; otherwise `PATH` and common install locations are searched |
 | `RADAR_API_TARGET` | `http://127.0.0.1:8000` | Vite development proxy target |
 | `RADAR_CATALOGUE_DB` | `data/catalogue.sqlite3` | SQLite catalogue path |
 | `RUST_LOG` | `info,rtl_adsb=debug` | `tracing` filter for backend logs written to standard error |

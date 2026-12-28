@@ -21,6 +21,7 @@ const RADIO_CHUNK_BYTES: usize = 131_072;
 
 pub struct RadioWorkerGuard {
     stop: Arc<AtomicBool>,
+    alive: Arc<AtomicBool>,
     command_tx: Sender<RadioUpdate>,
     thread: Option<JoinHandle<()>>,
 }
@@ -41,9 +42,11 @@ impl RadioWorkerGuard {
         reporter: ReceiverIssueReporter,
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
+        let alive = Arc::new(AtomicBool::new(true));
         let (command_tx, command_rx) = mpsc::channel();
 
         let thread_stop = Arc::clone(&stop);
+        let thread_alive = Arc::clone(&alive);
         let thread_state = state.clone();
         let thread = thread::Builder::new()
             .name("radio-worker".to_owned())
@@ -61,14 +64,20 @@ impl RadioWorkerGuard {
                 {
                     reporter.error("radio-worker", error);
                 }
+                thread_alive.store(false, Ordering::Release);
             })
             .expect("failed to start the radio worker thread");
 
         Self {
             stop,
+            alive,
             command_tx,
             thread: Some(thread),
         }
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.alive.load(Ordering::Acquire)
     }
 
     pub fn update(&self, config: RadioConfig, settings: RadioSettings) {
@@ -77,6 +86,7 @@ impl RadioWorkerGuard {
 
     fn shutdown_worker(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        self.alive.store(false, Ordering::Release);
 
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();

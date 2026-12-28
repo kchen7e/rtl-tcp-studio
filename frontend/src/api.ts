@@ -100,6 +100,12 @@ export function activateMaritime(): Promise<ReceiverStatus> {
   })
 }
 
+export function retryReceiver(): Promise<ReceiverStatus> {
+  return receiverRequest<ReceiverStatus>('/api/receiver/retry', {
+    method: 'POST',
+  })
+}
+
 export interface CatalogueFilters {
   service?: string
   region?: string

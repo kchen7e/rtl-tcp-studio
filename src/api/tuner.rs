@@ -79,3 +79,32 @@ pub(super) async fn activate_maritime(
     );
     Ok(Json(status))
 }
+
+pub(super) async fn retry_receiver(
+    State(receiver): State<TunerController>,
+) -> Result<Json<TunerStatus>, ApiError> {
+    info!(
+        target: "rtl_adsb::api",
+        operation = "receiver.retry",
+        "API request"
+    );
+    let result = tokio::task::spawn_blocking(move || receiver.retry_hardware())
+        .await
+        .map_err(|error| {
+            api_failure(
+                "receiver.retry",
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("receiver retry failed: {error}"),
+            )
+        })?;
+    let status = result.map_err(|message| {
+        api_failure("receiver.retry", StatusCode::SERVICE_UNAVAILABLE, message)
+    })?;
+    info!(
+        target: "rtl_adsb::api",
+        operation = "receiver.retry",
+        mode = ?status.mode,
+        "receiver retried"
+    );
+    Ok(Json(status))
+}

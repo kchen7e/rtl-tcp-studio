@@ -49,9 +49,13 @@ function MetricCard({ label, value }: { label: string; value: number }) {
 export function MaritimeModule({
   observer,
   sdrEnabled,
+  onRetryReceiver,
+  retryingReceiver,
 }: {
   observer: ObserverLocation
   sdrEnabled: boolean
+  onRetryReceiver: () => void
+  retryingReceiver: boolean
 }) {
   const connection = useReceiverConnection()
   const snapshot = connection.vessels
@@ -87,7 +91,11 @@ export function MaritimeModule({
 
   return (
     <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-4 p-4 sm:p-6">
-      <ReceiverNotice issue={receiverIssue} />
+      <ReceiverNotice
+        issue={receiverIssue}
+        onRetry={onRetryReceiver}
+        retrying={retryingReceiver}
+      />
       <Alert className="border-primary/20 bg-primary/5">
         <Ship aria-hidden="true" />
         <AlertTitle>One tuner, exclusive modes</AlertTitle>

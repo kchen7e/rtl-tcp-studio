@@ -1,6 +1,8 @@
 use std::{
+    collections::VecDeque,
     io::{self, BufRead, BufReader, Read, Write},
     net::{Shutdown, SocketAddr, TcpStream},
+    path::{Path, PathBuf},
     process::{Child, ChildStderr, Command, Stdio},
     sync::{
         Arc, Mutex, MutexGuard,
@@ -15,12 +17,14 @@ use tracing::{debug, warn};
 
 const DEFAULT_RTL_TCP_ADDRESS: &str = "127.0.0.1:1234";
 const RTL_TCP_ADDRESS_ENV: &str = "RADAR_RTL_TCP_ADDR";
+const RTL_TCP_BINARY_ENV: &str = "RADAR_RTL_TCP_BIN";
 const RTL_TCP_HEADER_BYTES: usize = 12;
 const RTL_TCP_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const RTL_TCP_CONNECT_ATTEMPT_TIMEOUT: Duration = Duration::from_millis(250);
 const RTL_TCP_CONNECT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const RTL_TCP_START_ATTEMPTS: usize = 2;
 const RTL_TCP_RETRY_DELAY: Duration = Duration::from_millis(400);
+const STDERR_HISTORY_LINES: usize = 6;
 
 const SAMPLE_CHUNK_BYTES: usize = 131_072;
 const SAMPLE_QUEUE_CHUNKS: usize = 8;
@@ -33,7 +37,37 @@ fn default_rtl_tcp_address() -> SocketAddr {
         .expect("default rtl_tcp address must be valid")
 }
 
-fn relay_stderr(stderr: ChildStderr) {
+type StderrCapture = Arc<Mutex<VecDeque<String>>>;
+
+fn push_stderr_line(capture: &StderrCapture, line: &str) {
+    let mut lines = capture
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if lines.len() == STDERR_HISTORY_LINES {
+        lines.pop_front();
+    }
+    lines.push_back(line.to_owned());
+}
+
+fn stderr_summary(capture: &StderrCapture) -> Option<String> {
+    let lines = capture
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if lines.is_empty() {
+        None
+    } else {
+        Some(lines.iter().cloned().collect::<Vec<_>>().join(" | "))
+    }
+}
+
+fn startup_error_with_diagnostics(error: io::Error, capture: &StderrCapture) -> io::Error {
+    match stderr_summary(capture) {
+        Some(summary) => io::Error::new(error.kind(), format!("{error}: {summary}")),
+        None => error,
+    }
+}
+
+fn relay_stderr(stderr: ChildStderr, capture: StderrCapture) {
     for line in BufReader::new(stderr).lines() {
         let Ok(line) = line else {
             break;
@@ -42,6 +76,7 @@ fn relay_stderr(stderr: ChildStderr) {
         if line.trim() == "Signal caught, exiting!" {
             continue;
         }
+        push_stderr_line(&capture, &line);
         let lower = line.to_ascii_lowercase();
         if lower.contains("failed")
             || lower.contains("error")
@@ -55,35 +90,131 @@ fn relay_stderr(stderr: ChildStderr) {
     }
 }
 
-fn spawn_rtl_tcp(address: SocketAddr) -> io::Result<Child> {
-    debug!(target: "rtl_adsb::rtl_tcp", %address, "spawning rtl_tcp");
+fn rtl_tcp_launch_candidates() -> Vec<PathBuf> {
+    if let Some(binary) = std::env::var_os(RTL_TCP_BINARY_ENV) {
+        return vec![PathBuf::from(binary)];
+    }
+
+    let mut candidates = vec![PathBuf::from("rtl_tcp")];
+    let known_paths: &[&str] = if cfg!(target_os = "macos") {
+        &[
+            "/opt/homebrew/bin/rtl_tcp",
+            "/usr/local/bin/rtl_tcp",
+            "/opt/local/bin/rtl_tcp",
+        ]
+    } else if cfg!(target_os = "linux") {
+        &["/usr/bin/rtl_tcp", "/usr/local/bin/rtl_tcp"]
+    } else {
+        &[]
+    };
+    for path in known_paths {
+        let path = PathBuf::from(path);
+        if !candidates.contains(&path) {
+            candidates.push(path);
+        }
+    }
+    candidates
+}
+
+fn spawn_rtl_tcp_at(binary: &Path, address: SocketAddr) -> io::Result<RtlTcpProcess> {
+    debug!(
+        target: "rtl_adsb::rtl_tcp",
+        binary = %binary.display(),
+        %address,
+        "spawning rtl_tcp"
+    );
     let host = address.ip().to_string();
     let port = address.port().to_string();
-    let mut child = Command::new("rtl_tcp")
+    let mut child = Command::new(binary)
         .args(["-a", &host, "-p", &port])
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()?;
+    let diagnostics = Arc::new(Mutex::new(VecDeque::new()));
+    let thread_diagnostics = Arc::clone(&diagnostics);
+    let stderr_thread = match child.stderr.take() {
+        Some(stderr) => match thread::Builder::new()
+            .name("rtl_tcp-stderr".to_owned())
+            .spawn(move || relay_stderr(stderr, thread_diagnostics))
+        {
+            Ok(thread) => Some(thread),
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(io::Error::other(format!(
+                    "could not start the rtl_tcp stderr reader: {error}"
+                )));
+            }
+        },
+        None => None,
+    };
     debug!(
         target: "rtl_adsb::rtl_tcp",
+        binary = %binary.display(),
         pid = child.id(),
         %address,
         "rtl_tcp process started"
     );
 
-    if let Some(stderr) = child.stderr.take() {
-        thread::Builder::new()
-            .name("rtl_tcp-stderr".to_owned())
-            .spawn(move || relay_stderr(stderr))
-            .ok();
+    Ok(RtlTcpProcess {
+        child,
+        diagnostics,
+        stderr_thread,
+    })
+}
+
+fn spawn_rtl_tcp(address: SocketAddr) -> io::Result<RtlTcpProcess> {
+    let explicit_binary = std::env::var_os(RTL_TCP_BINARY_ENV);
+    let candidates = rtl_tcp_launch_candidates();
+    let mut failures = Vec::new();
+
+    for candidate in &candidates {
+        match spawn_rtl_tcp_at(candidate, address) {
+            Ok(process) => return Ok(process),
+            Err(error) => {
+                debug!(
+                    target: "rtl_adsb::rtl_tcp",
+                    binary = %candidate.display(),
+                    error = %error,
+                    "rtl_tcp launch failed"
+                );
+                failures.push((candidate.clone(), error));
+            }
+        }
     }
 
-    Ok(child)
+    let all_not_found = failures
+        .iter()
+        .all(|(_, error)| error.kind() == io::ErrorKind::NotFound);
+    if explicit_binary.is_some() {
+        let (candidate, error) = &failures[0];
+        return Err(io::Error::new(
+            error.kind(),
+            format!("{}: {error}", candidate.display()),
+        ));
+    }
+    if all_not_found {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "rtl_tcp was not found in PATH or common install locations; install rtl-sdr or set RADAR_RTL_TCP_BIN",
+        ));
+    }
+
+    let details = failures
+        .iter()
+        .map(|(candidate, error)| format!("{}: {error}", candidate.display()))
+        .collect::<Vec<_>>()
+        .join("; ");
+    Err(io::Error::other(format!(
+        "could not launch rtl_tcp ({details})"
+    )))
 }
 
 /// Owns the one `rtl_tcp` process for the lifetime of the backend.
 struct RtlTcpProcess {
     child: Child,
+    diagnostics: StderrCapture,
+    stderr_thread: Option<JoinHandle<()>>,
 }
 
 impl RtlTcpProcess {
@@ -91,18 +222,17 @@ impl RtlTcpProcess {
         let mut last_error = None;
 
         for attempt in 0..RTL_TCP_START_ATTEMPTS {
-            let mut child = spawn_rtl_tcp(address)?;
-            match connect_while_running(&mut child, address, RTL_TCP_CONNECT_TIMEOUT) {
-                Ok(stream) => return Ok((Self { child }, stream)),
+            let mut process = spawn_rtl_tcp(address)?;
+            match connect_while_running(&mut process.child, address, RTL_TCP_CONNECT_TIMEOUT) {
+                Ok(stream) => return Ok((process, stream)),
                 Err(error) => {
+                    let error = process.stop_and_collect_error(error);
                     debug!(
                         target: "rtl_adsb::rtl_tcp",
                         attempt = attempt + 1,
                         error = %error,
                         "rtl_tcp startup attempt failed"
                     );
-                    let _ = child.kill();
-                    let _ = child.wait();
                     last_error = Some(error);
                     if attempt + 1 < RTL_TCP_START_ATTEMPTS {
                         thread::sleep(RTL_TCP_RETRY_DELAY);
@@ -113,12 +243,25 @@ impl RtlTcpProcess {
 
         Err(last_error.unwrap_or_else(|| io::Error::other("could not start rtl_tcp")))
     }
+
+    fn stop_and_collect_error(&mut self, error: io::Error) -> io::Error {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        if let Some(thread) = self.stderr_thread.take() {
+            let _ = thread.join();
+        }
+
+        startup_error_with_diagnostics(error, &self.diagnostics)
+    }
 }
 
 impl Drop for RtlTcpProcess {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        if let Some(thread) = self.stderr_thread.take() {
+            let _ = thread.join();
+        }
     }
 }
 
@@ -372,16 +515,21 @@ impl RtlTcpSession {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    fn running_session_healthy(running: &mut RunningSession) -> bool {
+        let child_running = matches!(running.process.child.try_wait(), Ok(None));
+        let reader_running = running.reader_alive.load(Ordering::Acquire);
+        child_running && reader_running
+    }
+
+    pub fn is_healthy(&self) -> bool {
+        let mut state = self.lock_state();
+        state.as_mut().is_some_and(Self::running_session_healthy)
+    }
+
     pub fn ensure_started(&self) -> Result<(), String> {
         let mut state = self.lock_state();
 
-        let healthy = if let Some(running) = state.as_mut() {
-            let child_running = matches!(running.process.child.try_wait(), Ok(None));
-            let reader_running = running.reader_alive.load(Ordering::Acquire);
-            child_running && reader_running
-        } else {
-            false
-        };
+        let healthy = state.as_mut().is_some_and(Self::running_session_healthy);
         if healthy {
             return Ok(());
         }
@@ -588,6 +736,24 @@ mod tests {
 
         let _ = child.wait();
         assert!(error.to_string().contains("exited during startup"));
+    }
+
+    #[test]
+    fn startup_errors_include_recent_stderr_lines() {
+        let capture: StderrCapture = Arc::new(Mutex::new(VecDeque::new()));
+        for index in 0..STDERR_HISTORY_LINES + 2 {
+            push_stderr_line(&capture, &format!("diagnostic {index}"));
+        }
+
+        let error = startup_error_with_diagnostics(
+            io::Error::other("rtl_tcp exited during startup"),
+            &capture,
+        );
+        let message = error.to_string();
+
+        assert!(message.contains("rtl_tcp exited during startup"));
+        assert!(message.contains("diagnostic 7"));
+        assert!(!message.contains("diagnostic 0"));
     }
 
     #[test]

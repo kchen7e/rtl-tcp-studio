@@ -17,6 +17,7 @@ import {
 import {
   activateMaritime,
   activateRadar,
+  retryReceiver,
   setRadioModulation,
   setRadioSettings as updateRadioSettings,
   tuneRadio,
@@ -97,6 +98,7 @@ function ReceiverApp() {
     initialStatus?.settings ?? DEFAULT_RADIO_SETTINGS,
   )
   const [switching, setSwitching] = useState(false)
+  const [retryingReceiver, setRetryingReceiver] = useState(false)
   const [switchError, setSwitchError] = useState<string | null>(null)
   const observerLocation = useObserverLocation()
 
@@ -109,6 +111,22 @@ function ReceiverApp() {
     setReceiverStatus(status)
     setRadioConfig(status.radio)
     setRadioSettings(status.settings)
+  }
+
+  const handleRetryReceiver = async () => {
+    if (retryingReceiver) return
+    setSwitchError(null)
+    setRetryingReceiver(true)
+    try {
+      const status = await retryReceiver()
+      setReceiverStatus(status)
+      setRadioConfig(status.radio)
+      setRadioSettings(status.settings)
+    } catch (error) {
+      setSwitchError(errorText(error))
+    } finally {
+      setRetryingReceiver(false)
+    }
   }
 
   const handleModulationChange = async (modulation: Modulation) => {
@@ -261,7 +279,11 @@ function ReceiverApp() {
         value="flight"
         className="m-0 flex min-h-0 flex-1 flex-col overflow-hidden"
       >
-        <FlightModule observer={observerLocation.location} />
+        <FlightModule
+          observer={observerLocation.location}
+          onRetryReceiver={() => void handleRetryReceiver()}
+          retryingReceiver={retryingReceiver}
+        />
       </TabsContent>
 
       <TabsContent
@@ -271,6 +293,8 @@ function ReceiverApp() {
         <MaritimeModule
           observer={observerLocation.location}
           sdrEnabled={sdrEnabled}
+          onRetryReceiver={() => void handleRetryReceiver()}
+          retryingReceiver={retryingReceiver}
         />
       </TabsContent>
 
@@ -282,6 +306,8 @@ function ReceiverApp() {
           config={radioConfig}
           settings={radioSettings}
           sdrEnabled={sdrEnabled}
+          onRetryReceiver={() => void handleRetryReceiver()}
+          retryingReceiver={retryingReceiver}
           onTune={handleTune}
           onModulationChange={handleModulationChange}
           onSettingsChange={handleSettingsChange}
@@ -296,6 +322,8 @@ function ReceiverApp() {
           config={radioConfig}
           settings={radioSettings}
           sdrEnabled={sdrEnabled}
+          onRetryReceiver={() => void handleRetryReceiver()}
+          retryingReceiver={retryingReceiver}
           onTune={handleTune}
           onModulationChange={handleModulationChange}
           onSettingsChange={handleSettingsChange}
