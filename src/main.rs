@@ -2,6 +2,7 @@
 
 mod api;
 mod catalogue;
+mod client;
 mod flight;
 mod hardware;
 mod maritime;
@@ -16,6 +17,7 @@ use tracing_subscriber::EnvFilter;
 
 use crate::{
     catalogue::CatalogueState,
+    client::ClientGate,
     flight::tracker::FlightTracker,
     radio::{RadioConfig, RadioState},
     tuner::TunerController,
@@ -58,8 +60,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/catalogue.sqlite3")
         });
     let catalogue = CatalogueState::open(&catalogue_path).map_err(std::io::Error::other)?;
+    let client_gate = ClientGate::new();
 
-    let app = api::router(tuner.clone(), catalogue).fallback_service(ServeDir::new(&web_directory));
+    let app = api::router(tuner.clone(), catalogue, client_gate)
+        .fallback_service(ServeDir::new(&web_directory));
 
     let listener = tokio::net::TcpListener::bind(address).await?;
     let listening_address = listener.local_addr()?;

@@ -7,6 +7,7 @@ import {
   AlertTitle,
 } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
+import { ClientSessionGate } from './ClientSessionGate'
 import {
   Tabs,
   TabsContent,
@@ -16,7 +17,6 @@ import {
 import {
   activateMaritime,
   activateRadar,
-  fetchReceiverStatus,
   setRadioModulation,
   setRadioSettings as updateRadioSettings,
   tuneRadio,
@@ -38,6 +38,11 @@ import type {
   ReceiverStatus,
 } from './types'
 import { useObserverLocation } from './useObserverLocation'
+import {
+  ReceiverConnectionContext,
+  useReceiverConnection,
+  useReceiverConnectionController,
+} from './useReceiverConnection'
 
 const DEFAULT_RADIO_CONFIG: RadioConfig = {
   frequency_hz: 90_900_000,
@@ -66,41 +71,38 @@ function modeForModule(module: ModuleId): ReceiverMode {
   return 'radio'
 }
 
+function moduleForMode(mode: ReceiverMode): ModuleId {
+  if (mode === 'radio') return 'radio'
+  if (mode === 'maritime') return 'maritime'
+  return 'flight'
+}
+
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : 'The receiver could not switch mode.'
 }
 
-function App() {
-  const [activeModule, setActiveModule] = useState<ModuleId>('flight')
-  const [receiverStatus, setReceiverStatus] = useState<ReceiverStatus | null>(null)
-  const [radioConfig, setRadioConfig] = useState<RadioConfig>(DEFAULT_RADIO_CONFIG)
+function ReceiverApp() {
+  const connection = useReceiverConnection()
+  const { subscribe } = connection
+  const initialStatus = connection.receiver?.status ?? null
+  const [activeModule, setActiveModule] = useState<ModuleId>(() =>
+    moduleForMode(initialStatus?.mode ?? 'radar'),
+  )
+  const [receiverStatus, setReceiverStatus] =
+    useState<ReceiverStatus | null>(initialStatus)
+  const [radioConfig, setRadioConfig] = useState<RadioConfig>(
+    initialStatus?.radio ?? DEFAULT_RADIO_CONFIG,
+  )
   const [radioSettings, setRadioSettings] = useState<RadioSettings>(
-    DEFAULT_RADIO_SETTINGS,
+    initialStatus?.settings ?? DEFAULT_RADIO_SETTINGS,
   )
   const [switching, setSwitching] = useState(false)
   const [switchError, setSwitchError] = useState<string | null>(null)
   const observerLocation = useObserverLocation()
 
   useEffect(() => {
-    let cancelled = false
-
-    fetchReceiverStatus()
-      .then((status) => {
-        if (cancelled) return
-        setReceiverStatus(status)
-        setRadioConfig(status.radio)
-        setRadioSettings(status.settings)
-        if (status.mode === 'radio') setActiveModule('radio')
-        else if (status.mode === 'maritime') setActiveModule('maritime')
-      })
-      .catch((error: unknown) => {
-        if (!cancelled) setSwitchError(errorText(error))
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [])
+    subscribe(activeModule)
+  }, [activeModule, subscribe])
 
   const handleTune = async (nextConfig: RadioConfig) => {
     const status = await tuneRadio(nextConfig)
@@ -301,6 +303,24 @@ function App() {
       </TabsContent>
 
     </Tabs>
+  )
+}
+
+function App() {
+  const connection = useReceiverConnectionController()
+  if (connection.status !== 'active') {
+    return (
+      <ClientSessionGate
+        status={connection.status}
+        onRetry={connection.retry}
+      />
+    )
+  }
+
+  return (
+    <ReceiverConnectionContext.Provider value={connection}>
+      <ReceiverApp />
+    </ReceiverConnectionContext.Provider>
   )
 }
 

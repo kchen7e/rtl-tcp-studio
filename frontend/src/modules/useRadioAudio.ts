@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
+import { clientStreamUrl } from '../client-session'
+
 export function useRadioAudio() {
   const [playing, setPlaying] = useState(false)
   const [volume, setVolume] = useState(0.15)
@@ -23,7 +25,11 @@ export function useRadioAudio() {
     let cancelled = false
     const activeSources = sourcesRef.current
     const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws'
-    const socket = new WebSocket(`${scheme}://${window.location.host}/api/radio/audio`)
+    const socket = new WebSocket(
+      clientStreamUrl(
+        `${scheme}://${window.location.host}/api/radio/audio`,
+      ),
+    )
     socket.binaryType = 'arraybuffer'
     nextPlayTimeRef.current = context.currentTime + 0.08
 

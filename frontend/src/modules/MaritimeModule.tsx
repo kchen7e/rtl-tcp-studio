@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { CircleAlert, Ship } from 'lucide-react'
 
 import {
@@ -19,11 +19,8 @@ import { ReceiverNotice } from '../ReceiverNotice'
 import { vesselRadarPlot } from '../maritime-radar'
 import { maritimeReferences } from '../radar-geometry'
 import { VesselDetails, VesselTable } from '../VesselTable'
-import type {
-  ObserverLocation,
-  ReceiverIssue,
-  VesselsResponse,
-} from '../types'
+import { useReceiverConnection } from '../useReceiverConnection'
+import type { ObserverLocation } from '../types'
 
 const RANGE_OPTIONS_KM = [25, 50, 100, 200]
 
@@ -56,42 +53,13 @@ export function MaritimeModule({
   observer: ObserverLocation
   sdrEnabled: boolean
 }) {
-  const [snapshot, setSnapshot] = useState<VesselsResponse | null>(null)
-  const [errorMessage, setErrorMessage] = useState<string | null>(null)
-  const [receiverIssue, setReceiverIssue] = useState<ReceiverIssue | null>(null)
-  const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
+  const connection = useReceiverConnection()
+  const snapshot = connection.vessels
+  const errorMessage = connection.streamError
+  const receiverIssue = connection.receiver?.issue ?? null
+  const lastUpdated = connection.vesselsUpdatedAt
   const [selectedMmsi, setSelectedMmsi] = useState<number | null>(null)
   const [rangeKm, setRangeKm] = useState(50)
-
-  useEffect(() => {
-    let cancelled = false
-    const source = new EventSource('/api/maritime/vessels/stream')
-    source.onopen = () => {
-      if (!cancelled) setErrorMessage(null)
-    }
-    source.onmessage = (event) => {
-      if (cancelled) return
-      try {
-        const data = JSON.parse(event.data) as VesselsResponse
-        setSnapshot(data)
-        setReceiverIssue(data.receiver?.issue ?? null)
-        setErrorMessage(null)
-        setLastUpdated(new Date())
-      } catch {
-        setErrorMessage('The AIS stream sent an invalid update.')
-      }
-    }
-    source.onerror = () => {
-      if (!cancelled) {
-        setErrorMessage('Connection to the AIS stream was lost. Retrying…')
-      }
-    }
-
-    return () => {
-      cancelled = true
-      source.close()
-    }
-  }, [])
 
   const vessels = snapshot?.vessels ?? []
   const vesselCount = vessels.filter((vessel) => vessel.kind === 'vessel').length

@@ -1,5 +1,3 @@
-use std::{convert::Infallible, time::Duration};
-
 use axum::{
     Json,
     extract::{
@@ -7,12 +5,8 @@ use axum::{
         ws::{Message, WebSocket, WebSocketUpgrade},
     },
     http::StatusCode,
-    response::{
-        IntoResponse, Response,
-        sse::{Event, KeepAlive, Sse},
-    },
+    response::{IntoResponse, Response},
 };
-use futures_util::{Stream, stream};
 use serde::Deserialize;
 use tokio::sync::{broadcast, watch};
 use tracing::{debug, info};
@@ -149,59 +143,6 @@ pub(super) async fn radio_audio_socket(
         .into_response()
 }
 
-pub(super) async fn radio_spectrum_socket(
-    websocket: WebSocketUpgrade,
-    State(receiver): State<TunerController>,
-) -> Response {
-    let radio = receiver.radio();
-    let shutdown = receiver.subscribe_shutdown();
-    websocket
-        .on_upgrade(move |socket| stream_radio_spectrum(socket, radio, shutdown))
-        .into_response()
-}
-
-pub(super) async fn receiver_events_stream(
-    State(receiver): State<TunerController>,
-) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    debug!(target: "rtl_adsb::api", "radio events SSE connected");
-    let initial = receiver.receiver_snapshot();
-    let events = receiver.subscribe_receiver_events();
-    let shutdown = receiver.subscribe_shutdown();
-
-    let stream = stream::unfold(
-        (Some(initial), events, shutdown),
-        |(initial, mut events, mut shutdown)| async move {
-            if *shutdown.borrow() {
-                return None;
-            }
-
-            let snapshot = if let Some(snapshot) = initial {
-                snapshot
-            } else {
-                tokio::select! {
-                    result = events.changed() => {
-                        if result.is_err() {
-                            return None;
-                        }
-                        events.borrow_and_update().clone()
-                    }
-                    _ = shutdown.changed() => return None,
-                }
-            };
-
-            let event = Event::default()
-                .retry(Duration::from_secs(1))
-                .json_data(&snapshot)
-                .unwrap_or_else(|_| {
-                    Event::default().comment("receiver snapshot could not be encoded")
-                });
-            Some((Ok::<_, Infallible>(event), (None, events, shutdown)))
-        },
-    );
-
-    Sse::new(stream).keep_alive(KeepAlive::default())
-}
-
 pub(super) async fn stream_radio_audio(
     mut socket: WebSocket,
     radio: RadioState,
@@ -230,33 +171,4 @@ pub(super) async fn stream_radio_audio(
     }
     let _ = socket.send(Message::Close(None)).await;
     debug!(target: "rtl_adsb::api", "radio audio socket closed");
-}
-
-pub(super) async fn stream_radio_spectrum(
-    mut socket: WebSocket,
-    radio: RadioState,
-    mut shutdown: watch::Receiver<bool>,
-) {
-    debug!(target: "rtl_adsb::api", "radio spectrum socket connected");
-    let mut frames = radio.subscribe_spectrum();
-
-    while !*shutdown.borrow() {
-        tokio::select! {
-            _ = shutdown.changed() => break,
-            result = frames.recv() => match result {
-            Ok(frame) => {
-                let Ok(text) = serde_json::to_string(frame.as_ref()) else {
-                    break;
-                };
-                if socket.send(Message::Text(text.into())).await.is_err() {
-                    break;
-                }
-            }
-            Err(broadcast::error::RecvError::Lagged(_)) => continue,
-            Err(broadcast::error::RecvError::Closed) => break,
-            },
-        }
-    }
-    let _ = socket.send(Message::Close(None)).await;
-    debug!(target: "rtl_adsb::api", "radio spectrum socket closed");
 }

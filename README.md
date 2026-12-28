@@ -12,7 +12,10 @@ using Tailwind CSS and shadcn/ui. It has four browser modules:
 
 Axum receives IQ (in-phase and quadrature) data from `rtl_tcp`, performs
 decoding and DSP (digital signal processing), and serves the static Vite bundle.
-The browser handles the interface and Canvas drawing.
+The browser holds one app-level `/api/control` WebSocket for session ownership,
+receiver notices and JSON snapshots/spectrum frames. Radio audio uses a separate
+binary WebSocket only while playing. The browser handles the interface and
+Canvas drawing.
 
 ## Requirements
 
@@ -79,7 +82,7 @@ pnpm run dev
 ```
 
 Open <http://127.0.0.1:5173>. Vite proxies `/api` requests to the Axum backend,
-including the audio and spectrum WebSockets.
+including the control and audio WebSockets.
 
 ## Logging
 
@@ -96,8 +99,8 @@ The logging levels follow the API boundary and failure-handling path:
   activation, and catalogue refresh. It also records the initial receiver
   profile and shutdown.
 - **DEBUG** records internal tuner, `rtl_tcp`, hardware and worker steps,
-  read-only API requests, stream connection lifecycles, and normal worker
-  activity. Periodic SSE snapshots are not logged.
+  read-only API requests, control-session and stream lifecycles, and normal
+  worker activity. Periodic snapshot ticks are not logged.
 - **WARN** records rejected API requests, recoverable `rtl_tcp` diagnostics and
   sample-stream failures.
 - **ERROR** records failed API calls, unexpected background worker failures and
@@ -120,10 +123,9 @@ The ICAO (International Civil Aviation Organization) address is cached in a
 separate identity table for 5 minutes after expiry. If the aircraft returns
 within that time, its previously learned callsign and squawk are restored.
 
-Flight updates use a Server-Sent Events (SSE) stream at `/api/planes/stream`.
-The server pushes the same snapshot shape as `/api/planes` once per second;
-the browser uses the built-in `EventSource` reconnection behaviour. The
-snapshot endpoint remains available for one-off requests.
+Flight updates are pushed over `/api/control` while the Flight view is
+subscribed, once per second with the same snapshot shape as `/api/planes`. The
+REST endpoint remains available for one-off requests.
 
 Only contacts with at least two received messages are shown. Single-message
 DF17/DF18 (Downlink Format 17/18) frames are kept in memory for the window, so
@@ -197,10 +199,10 @@ anchor, so contacts become stale after 5 minutes and are removed after
 terrain and the transmitting station, and is generally better near the coast
 and on the water.
 
-Maritime updates use the `/api/maritime/vessels` snapshot and the
-`/api/maritime/vessels/stream` SSE stream. The Maritime header shows the active
-AIS profile; its info icon includes the centre frequency, sample rate, channel
-frequencies, modulation and gain.
+Maritime updates use the `/api/maritime/vessels` REST snapshot and the
+`/api/control` WebSocket while the Maritime view is subscribed. The Maritime
+header shows the active AIS profile; its info icon includes the centre
+frequency, sample rate, channel frequencies, modulation and gain.
 
 The Maritime tab includes a radar-style plot centred on the observer location with
 25/50/100/200 km range selection. Positioned vessels are drawn as
@@ -210,39 +212,67 @@ highlighted. The plot shares the `RadarCanvas` mechanics with Flight: each
 profile supplies a `RadarPlot` object containing its data, target identity,
 position lookup and domain-specific drawing callback.
 
-## Receiver notices
+## Control WebSocket and receiver notices
 
-Every Flight and Maritime snapshot and SSE event includes a `receiver` object
-alongside the module data:
+The frontend opens one app-level WebSocket at `/api/control` per tab. It owns
+the single-client session, carries receiver status and notices, and pushes
+Flight/Maritime snapshots and Spectrum frames. It is the only JSON push
+connection; Radio audio remains a separate binary WebSocket opened only while
+playing.
+
+On connection the server either sends:
 
 ```json
 {
-  "status": { "mode": "radio", "radio": { "frequency_hz": 100000000, "modulation": "am" } },
-  "issue": {
-    "severity": "error",
-    "source": "radio-worker",
-    "message": "could not read IQ samples: failed to fill whole buffer",
-    "timestamp": 1798360000.0
-  },
-  "revision": 3
+  "type": "claimed",
+  "token": "7f2a...",
+  "receiver": {
+    "status": { "mode": "radio", "radio": { "frequency_hz": 100000000, "modulation": "am" } },
+    "issue": null,
+    "revision": 3
+  }
 }
 ```
 
+or, when another tab or device owns the receiver:
+
+```json
+{ "type": "busy" }
+```
+
+The owning tab keeps the session token in memory and sends
+`{"type":"subscribe","view":"flight"}` or `"maritime"`, `"radio"`, or
+`"spectrum"`. The server then sends:
+
+- `{"type":"planes","snapshot":{...}}` once per second for Flight.
+- `{"type":"vessels","snapshot":{...}}` once per second for Maritime.
+- `{"type":"spectrum","frame":{...}}` for Spectrum.
+- `{"type":"receiver","receiver":{...}}` whenever receiver status or an issue
+  changes.
+
 `issue` is `null` when there is no active problem. A successful tuner change
 publishes the new status, clears the issue and increments `revision`; a
-background failure sets the issue and also increments it. The backend keeps
-one current snapshot, so a newly connected or reconnected browser receives the
-latest state immediately and does not need event replay.
+background failure sets the issue and also increments it. The initial
+`claimed` message carries the current snapshot, so a newly connected or
+reconnected browser does not need event replay.
 
-Radio and Spectrum share the control/notice SSE endpoint `/api/radio/events`.
-It sends a `ReceiverSnapshot` immediately on connect and then sends another
-whenever the receiver status or issue changes. It carries no audio or spectrum
-data: audio remains a binary WebSocket and spectrum remains a JSON WebSocket.
-Idle SSE connections receive keep-alive comments and close on backend shutdown.
+The browser blocks a second tab or device with **Receiver already in use**.
+It does not displace the active owner. Closing the owning tab closes the
+session WebSocket and releases ownership immediately. The server sends a
+WebSocket Ping every 10 seconds and releases a session after 30 seconds without
+a Pong, covering crashes and lost network connections. A second tab retries
+every two seconds and claims only after the old session has ended. Refreshing
+the owner follows the same close-then-reclaim flow.
+
+Every other `/api` route requires the active token. `fetch` requests send it in
+the `X-Client-Token` header; WebSocket connections send it in the `client`
+query parameter. `/api/health` and `/api/control` are the only unauthenticated
+routes. This is a single-client concurrency guard, not user authentication;
+keep the backend on loopback or protect it with HTTPS on a trusted network.
 
 The frontend renders warning and error issues as a notice in the active module.
-Receiver-changing HTTP requests (status fetch, tune, modulation, settings and
-profile activation) time out after 15 seconds, so a failed request clears the
+Receiver-changing HTTP requests (tune, modulation, settings and profile
+activation) time out after 15 seconds, so a failed request clears the
 `Switching…` state and shows an error instead of waiting indefinitely.
 
 ## Location
@@ -385,17 +415,15 @@ station is on air.
 ## API
 
 - `GET /api/health` returns `{"status":"ok"}`.
+- `GET /api/control` is the app-level WebSocket for client ownership, receiver
+  updates and subscribed JSON data. See **Control WebSocket and receiver
+  notices** for its message shapes.
 - `GET /api/planes` returns visible aircraft with at least two messages. The
   response contains `count`, `active_secs`, `expiry_secs`,
   `identity_cache_secs`, and a `planes` array. Each plane includes `icao`,
   `callsign`, `altitude`, `latitude`, `longitude`, `groundspeed`, `track`,
   `squawk`, `msgs`, `first_seen`, `last_seen`, `trail`, `age_sec`, and
-  `stale`. The response also contains the shared `receiver` snapshot.
-- `GET /api/planes/stream` is a Server-Sent Events (SSE) stream of that same
-  snapshot object, including the `receiver` snapshot, sent immediately on
-  connect and then once per second. It uses the default `message` event and
-  advertises a one-second retry delay; `KeepAlive` comments keep idle
-  connections from timing out.
+  `stale`.
 - `GET /api/tracking/types` returns the current tracking type and the
   tracking/protocol registry with availability and unavailable reasons.
 - `GET /api/receiver/status` returns the active receiver mode, radio settings
@@ -406,11 +434,7 @@ station is on air.
   `callsign`, `imo_number`, `destination`, `ship_type`, `navigation_status`,
   `latitude`, `longitude`, `speed_over_ground_knots`,
   `course_over_ground_degrees`, `heading_degrees`, `length_metres`,
-  `beam_metres`, `msgs`, `first_seen`, `last_seen`, `age_sec` and `stale`. The
-  response also contains the shared `receiver` snapshot.
-- `GET /api/maritime/vessels/stream` is an SSE stream of that same snapshot
-  object, including the `receiver` snapshot, sent immediately on connect and
-  then once per second.
+  `beam_metres`, `msgs`, `first_seen`, `last_seen`, `age_sec` and `stale`.
 - `POST /api/radio/tune` accepts `frequency_hz` and `modulation`, switches to
   Radio mode and tunes the receiver.
 - `POST /api/radio/modulation` accepts `modulation` and changes only the software
@@ -423,15 +447,14 @@ station is on air.
 - `POST /api/maritime/activate` stops any Radio or Flight worker and switches to
   Maritime AIS mode.
 - `GET /api/radio/audio` is a WebSocket of little-endian signed 16-bit mono PCM
-  at 48 kHz.
-- `GET /api/radio/spectrum` is a WebSocket of JSON spectrum frames.
-- `GET /api/radio/events` is a Server-Sent Events stream of the shared
-  `receiver` snapshot (`status`, `issue` and `revision`). It sends the current
-  snapshot immediately, then updates when the receiver state changes, and uses
-  keep-alive comments while idle.
+  at 48 kHz. It is opened only while playing and uses the `client` query token.
 - `GET /api/catalogue` returns catalogue entries, facets and source status.
   Optional query parameters are `service`, `region`, `country`, `q` and `limit`.
 - `POST /api/catalogue/refresh` downloads and replaces the public catalogue data.
+
+All routes except `/api/health` and `/api/control` require the active
+`X-Client-Token` header or `client` query token. Requests without the current
+client token receive `423 Locked`.
 
 The in-memory aircraft and AIS contact lists reset when the backend restarts.
 
@@ -463,7 +486,8 @@ pnpm run build
 
 ```text
 src/main.rs           Environment loading, wiring, listener and graceful shutdown
-src/api/              HTTP/SSE/WebSocket handlers only (flight, maritime, radio, catalogue, tuner, tracking)
+src/client.rs         Single-client ownership gate and per-tab session token
+src/api/              HTTP/WebSocket/control handlers only (flight, maritime, radio, catalogue, tuner, tracking, control)
 src/tuner/            The single-tuner coordinator: mode switching, workers, shutdown signal
 src/hardware/         App-owned rtl_tcp process, persistent TCP session, sample fan-out and tuning commands
 src/flight/           ADS-B/Mode S decoding, ICAO tracking, expiry and the flight worker
@@ -495,6 +519,8 @@ frontend/src/radar-geometry.ts  Observer fallback, local projection and geograph
 frontend/src/flight-radar.ts  Aircraft plot mapping and drawing
 frontend/src/maritime-radar.ts Vessel/aid plot mapping, markers and course vectors
 frontend/src/radar-style.ts  Shared radar colours, selection ring and label drawing
+frontend/src/useReceiverConnection.ts  App-level control WebSocket, session handshake and data subscriptions
+frontend/src/ClientSessionGate.tsx  Connecting, busy and reconnect screen
 frontend/src/VesselTable.tsx  AIS contact table and contact detail panel
 frontend/src/components/ui/  shadcn/ui components
 frontend/dist/        Generated Vite bundle served by Axum
@@ -504,12 +530,17 @@ frontend/package.json Frontend dependencies and scripts
 
 Main workflows:
 
-- **Flight:** `api/flight` → `flight::FlightTracker::snapshot` / SSE. The worker
-  calls `flight::worker` → `flight::tracking::decode_signal` → `flight::decoder`
-  → `FlightTracker::record`.
-- **Maritime:** `api/maritime` → `maritime::tracker::VesselTracker::snapshot` /
-  SSE. The worker calls `maritime::worker` → `maritime::decoder::AisDecoder` →
-  `VesselTracker::record`.
+- **Flight:** `flight::worker` → `flight::tracking::decode_signal` →
+  `flight::decoder` → `FlightTracker::record`; snapshots are served by
+  `api/flight` and pushed over `api/control` while the Flight view is
+  subscribed.
+- **Maritime:** `maritime::worker` → `maritime::decoder::AisDecoder` →
+  `VesselTracker::record`; snapshots are served by `api/maritime` and pushed
+  over `api/control` while the Maritime view is subscribed.
+- **Control WebSocket:** `api/control` acquires the per-tab `ClientGate`,
+  subscribes to receiver events, accepts view subscriptions, and pushes
+  `receiver`, `planes`, `vessels` and `spectrum` messages. The frontend
+  `useReceiverConnection` hook owns the handshake, reconnect and UI gate.
 - **Radar drawing:** `RadarCanvas` owns projection, range rings, references,
   culling and canvas mechanics; `flight-radar` and `maritime-radar` inject
   `RadarPlot` data and drawing callbacks.

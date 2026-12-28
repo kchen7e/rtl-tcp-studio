@@ -228,10 +228,6 @@ impl TunerController {
         self.shutdown.subscribe()
     }
 
-    pub fn receiver_snapshot(&self) -> ReceiverSnapshot {
-        self.receiver_events.snapshot()
-    }
-
     pub fn subscribe_receiver_events(&self) -> watch::Receiver<ReceiverSnapshot> {
         self.receiver_events.subscribe()
     }

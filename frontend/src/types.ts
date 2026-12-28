@@ -45,7 +45,6 @@ export interface PlanesResponse {
   expiry_secs: number
   identity_cache_secs: number
   planes: Plane[]
-  receiver: ReceiverSnapshot
 }
 
 export type ContactKind = 'vessel' | 'aid_to_navigation'
@@ -78,7 +77,6 @@ export interface VesselsResponse {
   active_secs: number
   expiry_secs: number
   vessels: Vessel[]
-  receiver: ReceiverSnapshot
 }
 
 export type Modulation = 'wfm' | 'nfm' | 'am' | 'usb' | 'lsb' | 'cw' | 'pm'
@@ -133,6 +131,16 @@ export interface SpectrumFrame {
   bin_width_hz: number
   bins: number[]
 }
+
+export type ControlView = 'flight' | 'maritime' | 'radio' | 'spectrum'
+
+export type ControlMessage =
+  | { type: 'busy' }
+  | { type: 'claimed'; token: string; receiver: ReceiverSnapshot }
+  | { type: 'receiver'; receiver: ReceiverSnapshot }
+  | { type: 'planes'; snapshot: PlanesResponse }
+  | { type: 'vessels'; snapshot: VesselsResponse }
+  | { type: 'spectrum'; frame: SpectrumFrame }
 
 export interface CatalogueEntry {
   id: number

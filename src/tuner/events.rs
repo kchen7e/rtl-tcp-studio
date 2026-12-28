@@ -43,10 +43,6 @@ impl ReceiverEvents {
         Self { snapshot }
     }
 
-    pub fn snapshot(&self) -> ReceiverSnapshot {
-        self.snapshot.borrow().clone()
-    }
-
     pub fn subscribe(&self) -> watch::Receiver<ReceiverSnapshot> {
         self.snapshot.subscribe()
     }

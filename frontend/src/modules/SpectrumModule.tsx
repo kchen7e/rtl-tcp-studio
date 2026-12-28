@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { RadioTower } from 'lucide-react'
 
 import { Badge } from '@/components/ui/badge'
@@ -16,13 +16,12 @@ import {
   formatSpan,
 } from '../radio-options'
 import { ReceiverNotice } from '../ReceiverNotice'
+import { useReceiverConnection } from '../useReceiverConnection'
 import type {
   Modulation,
   RadioConfig,
   RadioSettings,
-  SpectrumFrame,
 } from '../types'
-import { useReceiverEvents } from '../useReceiverEvents'
 import { SpectrumCanvas } from './SpectrumCanvas'
 import { TunerControls } from './TunerControls'
 
@@ -43,50 +42,11 @@ export function SpectrumModule({
   onModulationChange,
   onSettingsChange,
 }: SpectrumModuleProps) {
-  const [frame, setFrame] = useState<SpectrumFrame | null>(null)
+  const connection = useReceiverConnection()
+  const frame = connection.spectrum
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
-  const { issue: receiverIssue } = useReceiverEvents()
-
-  useEffect(() => {
-    if (!sdrEnabled) return
-
-    let cancelled = false
-    let socket: WebSocket | null = null
-    let retryTimer: number | undefined
-
-    const connect = () => {
-      if (cancelled) return
-      const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws'
-      socket = new WebSocket(`${scheme}://${window.location.host}/api/radio/spectrum`)
-
-      socket.onmessage = (event) => {
-        try {
-          const nextFrame = JSON.parse(event.data as string) as SpectrumFrame
-          if (Array.isArray(nextFrame.bins)) {
-            setFrame(nextFrame)
-            setErrorMessage(null)
-          }
-        } catch {
-          setErrorMessage('The spectrum stream returned an unexpected frame.')
-        }
-      }
-      socket.onerror = () => {
-        if (!cancelled) setErrorMessage('Could not connect to the spectrum stream.')
-      }
-      socket.onclose = () => {
-        if (cancelled) return
-        setErrorMessage('The spectrum stream disconnected. Reconnecting…')
-        retryTimer = window.setTimeout(connect, 1_500)
-      }
-    }
-
-    connect()
-    return () => {
-      cancelled = true
-      window.clearTimeout(retryTimer)
-      socket?.close()
-    }
-  }, [sdrEnabled])
+  const receiverIssue = connection.receiver?.issue ?? null
+  const displayError = errorMessage ?? connection.streamError
 
   const peakFrequency = useMemo(() => {
     if (!frame || frame.bins.length === 0) return null
@@ -108,6 +68,7 @@ export function SpectrumModule({
     )
     try {
       await onTune({ ...config, frequency_hz: clamped })
+      setErrorMessage(null)
     } catch (error) {
       setErrorMessage(
         error instanceof Error ? error.message : 'The receiver could not tune.',
@@ -172,9 +133,9 @@ export function SpectrumModule({
               Newest samples at the top
             </span>
           </div>
-          {errorMessage && (
+          {displayError && (
             <p role="alert" className="text-xs text-destructive">
-              {errorMessage}
+              {displayError}
             </p>
           )}
         </CardContent>

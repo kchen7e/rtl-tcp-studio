@@ -6,13 +6,19 @@ import type {
   RadioSettings,
   ReceiverStatus,
 } from './types'
+import { getActiveClientToken } from './client-session'
 
 const RECEIVER_REQUEST_TIMEOUT_MS = 15_000
 
 async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers)
+  const token = getActiveClientToken()
+  if (token) headers.set('X-Client-Token', token)
+
   const response = await fetch(path, {
-    cache: 'no-store',
     ...init,
+    cache: 'no-store',
+    headers,
   })
 
   if (!response.ok) {

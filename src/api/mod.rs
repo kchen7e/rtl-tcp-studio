@@ -3,24 +3,24 @@
 use axum::{
     Extension, Json, Router,
     http::StatusCode,
+    middleware,
     routing::{get, post},
 };
 use serde_json::{Value, json};
 use tracing::{debug, error, warn};
 
-use crate::{catalogue::CatalogueState, tuner::TunerController};
+use crate::{catalogue::CatalogueState, client::ClientGate, tuner::TunerController};
 
 use catalogue::{get_catalogue, refresh_catalogue};
-use flight::{get_planes, planes_stream};
-use maritime::{get_vessels, vessels_stream};
-use radio::{
-    radio_audio_socket, radio_spectrum_socket, receiver_events_stream, set_radio_modulation,
-    set_radio_settings, tune_radio,
-};
+use control::{control_socket, require_client};
+use flight::get_planes;
+use maritime::get_vessels;
+use radio::{radio_audio_socket, set_radio_modulation, set_radio_settings, tune_radio};
 use tracking::get_tracking_types;
 use tuner::{activate_flight, activate_maritime, get_status};
 
 mod catalogue;
+mod control;
 mod flight;
 mod maritime;
 mod radio;
@@ -59,13 +59,14 @@ fn api_failure(
     api_error(status, message)
 }
 
-pub fn router(receiver: TunerController, catalogue: CatalogueState) -> Router {
-    Router::new()
+pub fn router(
+    receiver: TunerController,
+    catalogue: CatalogueState,
+    client_gate: ClientGate,
+) -> Router {
+    let protected = Router::new()
         .route("/api/planes", get(get_planes))
-        .route("/api/planes/stream", get(planes_stream))
         .route("/api/maritime/vessels", get(get_vessels))
-        .route("/api/maritime/vessels/stream", get(vessels_stream))
-        .route("/api/health", get(health))
         .route("/api/receiver/status", get(get_status))
         .route("/api/tracking/types", get(get_tracking_types))
         .route("/api/radio/tune", post(tune_radio))
@@ -74,12 +75,19 @@ pub fn router(receiver: TunerController, catalogue: CatalogueState) -> Router {
         .route("/api/radar/activate", post(activate_flight))
         .route("/api/maritime/activate", post(activate_maritime))
         .route("/api/radio/audio", get(radio_audio_socket))
-        .route("/api/radio/spectrum", get(radio_spectrum_socket))
-        .route("/api/radio/events", get(receiver_events_stream))
         .route("/api/catalogue", get(get_catalogue))
         .route("/api/catalogue/refresh", post(refresh_catalogue))
-        .with_state(receiver)
+        .layer(middleware::from_fn(require_client))
+        .with_state(receiver.clone())
         .layer(Extension(catalogue))
+        .layer(Extension(client_gate.clone()));
+    let control = Router::new()
+        .route("/api/health", get(health))
+        .route("/api/control", get(control_socket))
+        .with_state(receiver)
+        .layer(Extension(client_gate));
+
+    protected.merge(control)
 }
 
 async fn health() -> Json<Value> {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { CircleAlert } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
@@ -21,11 +21,9 @@ import { RadarCanvas } from '../RadarCanvas'
 import { ReceiverNotice } from '../ReceiverNotice'
 import { aircraftRadarPlot } from '../flight-radar'
 import { flightReferences } from '../radar-geometry'
+import { useReceiverConnection } from '../useReceiverConnection'
 import type {
   ObserverLocation,
-  Plane,
-  PlanesResponse,
-  ReceiverIssue,
   UnitSystem,
 } from '../types'
 
@@ -36,11 +34,12 @@ function formatTime(value: Date): string {
 }
 
 export function FlightModule({ observer }: { observer: ObserverLocation }) {
-  const [planes, setPlanes] = useState<Plane[]>([])
-  const [hasLoaded, setHasLoaded] = useState(false)
-  const [errorMessage, setErrorMessage] = useState<string | null>(null)
-  const [receiverIssue, setReceiverIssue] = useState<ReceiverIssue | null>(null)
-  const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
+  const connection = useReceiverConnection()
+  const planes = connection.planes?.planes ?? []
+  const hasLoaded = connection.planes !== null
+  const errorMessage = connection.streamError
+  const receiverIssue = connection.receiver?.issue ?? null
+  const lastUpdated = connection.planesUpdatedAt
   const [selectedIcao, setSelectedIcao] = useState<string | null>(null)
   const [rangeKm, setRangeKm] = useState(50)
   const [unitSystem, setUnitSystem] = useState<UnitSystem>(() => {
@@ -52,37 +51,6 @@ export function FlightModule({ observer }: { observer: ObserverLocation }) {
       return 'imperial'
     }
   })
-
-  useEffect(() => {
-    let cancelled = false
-    const source = new EventSource('/api/planes/stream')
-    source.onopen = () => {
-      if (!cancelled) setErrorMessage(null)
-    }
-    source.onmessage = (event) => {
-      if (cancelled) return
-      try {
-        const data = JSON.parse(event.data) as PlanesResponse
-        setPlanes(data.planes)
-        setReceiverIssue(data.receiver?.issue ?? null)
-        setHasLoaded(true)
-        setErrorMessage(null)
-        setLastUpdated(new Date())
-      } catch {
-        setErrorMessage('The radar stream sent an invalid update.')
-      }
-    }
-    source.onerror = () => {
-      if (!cancelled) {
-        setErrorMessage('Connection to the radar stream was lost. Retrying…')
-      }
-    }
-
-    return () => {
-      cancelled = true
-      source.close()
-    }
-  }, [])
 
   const toggleSelection = (icao: string) => {
     setSelectedIcao((current) => (current === icao ? null : icao))
