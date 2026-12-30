@@ -1,4 +1,4 @@
-# Coomera SDR
+# RTL-TCP Studio
 
 A local software-defined radio with a Rust/Axum backend and a Vite/React frontend
 using Tailwind CSS and shadcn/ui. It has four browser modules:
@@ -99,8 +99,8 @@ cargo tauri build
 The Tauri hook builds the frontend first. On macOS this produces:
 
 ```text
-target/release/bundle/macos/Coomera SDR.app
-target/release/bundle/dmg/Coomera SDR_0.1.0_<arch>.dmg
+target/release/bundle/macos/RTL-TCP Studio.app
+target/release/bundle/dmg/RTL-TCP Studio_0.1.0_<arch>.dmg
 ```
 
 For a development launch, build the frontend once and run:
@@ -115,13 +115,15 @@ Runtime behaviour:
 - The desktop window loads the embedded Axum server at `127.0.0.1:8000`. The
   built frontend files are bundled as Tauri resources and served from there.
 - The catalogue database is stored in the platform app-data directory, for
-  example `~/Library/Application Support/com.coomera.sdr/catalogue.sqlite3` on
-  macOS. `RADAR_CATALOGUE_DB` overrides it.
+  example `~/Library/Application Support/com.rtltcp.studio/catalogue.sqlite3` on
+  macOS. `RADAR_CATALOGUE_DB` overrides it. On first launch after an upgrade
+  from the former bundle identifier, an existing catalogue is copied to the new
+  directory with SQLite's backup API if the new destination does not exist.
 - Closing the window destroys the WebView and releases `/api/control`, but the
-  Tauri process and Axum server remain alive. Use the tray/Dock **Open Coomera
-  SDR** action to recreate the window; a browser can claim the receiver while
+  Tauri process and Axum server remain alive. Use the tray/Dock **Open RTL-TCP
+  Studio** action to recreate the window; a browser can claim the receiver while
   the window is closed.
-- Tray **Quit Coomera SDR** or the normal application quit shuts down the
+- Tray **Quit RTL-TCP Studio** or the normal application quit shuts down the
   backend and `rtl_tcp`.
 - `RADAR_ADDR`, `RADAR_DISABLE_SDR` and `RADAR_RTL_TCP_BIN` work as they do for
   the command-line backend.

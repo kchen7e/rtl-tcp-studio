@@ -630,18 +630,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "coomera-sdr-desktop"
-version = "0.1.0"
-dependencies = [
- "rtl-adsb",
- "tauri",
- "tauri-build",
- "tokio",
- "tracing",
- "url",
-]
-
-[[package]]
 name = "core-foundation"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3490,6 +3478,19 @@ dependencies = [
  "tracing-subscriber",
  "xng-mode-ais",
  "zip",
+]
+
+[[package]]
+name = "rtl-tcp-studio-desktop"
+version = "0.1.0"
+dependencies = [
+ "rtl-adsb",
+ "rusqlite",
+ "tauri",
+ "tauri-build",
+ "tokio",
+ "tracing",
+ "url",
 ]
 
 [[package]]

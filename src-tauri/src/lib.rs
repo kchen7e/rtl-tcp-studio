@@ -1,7 +1,7 @@
 use std::{
     env,
     net::SocketAddr,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Mutex,
         atomic::{AtomicBool, Ordering},
@@ -11,6 +11,7 @@ use std::{
 };
 
 use rtl_adsb::{BackendConfig, BackendController, init_tracing, start_backend};
+use rusqlite::{Connection, MAIN_DB, OpenFlags};
 use tauri::{
     Manager, RunEvent, WebviewUrl, WebviewWindowBuilder,
     menu::{Menu, MenuItem},
@@ -18,11 +19,55 @@ use tauri::{
 };
 use url::Url;
 
+const CATALOGUE_FILE_NAME: &str = "catalogue.sqlite3";
+const LEGACY_BUNDLE_IDENTIFIER: &str = "com.coomera.sdr";
+
 struct DesktopState {
     backend: BackendController,
     backend_thread: Mutex<Option<thread::JoinHandle<()>>>,
     window_url: Url,
     quitting: AtomicBool,
+}
+
+fn migrate_legacy_catalogue(
+    legacy_app_data_dir: &Path,
+    app_data_dir: &Path,
+) -> Result<bool, String> {
+    let source_path = legacy_app_data_dir.join(CATALOGUE_FILE_NAME);
+    let destination_path = app_data_dir.join(CATALOGUE_FILE_NAME);
+    if destination_path.exists() || !source_path.is_file() {
+        return Ok(false);
+    }
+
+    let temporary_path = app_data_dir.join(format!("{CATALOGUE_FILE_NAME}.migrating"));
+    if temporary_path.exists() {
+        std::fs::remove_file(&temporary_path).map_err(|error| {
+            format!("could not remove the unfinished catalogue migration: {error}")
+        })?;
+    }
+
+    let backup = (|| -> rusqlite::Result<()> {
+        let source = Connection::open_with_flags(
+            &source_path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        source.backup(
+            MAIN_DB,
+            &temporary_path,
+            None::<fn(rusqlite::backup::Progress)>,
+        )
+    })();
+    if let Err(error) = backup {
+        let _ = std::fs::remove_file(&temporary_path);
+        return Err(format!("could not back up the legacy catalogue: {error}"));
+    }
+
+    if let Err(error) = std::fs::rename(&temporary_path, &destination_path) {
+        let _ = std::fs::remove_file(&temporary_path);
+        return Err(format!("could not install the migrated catalogue: {error}"));
+    }
+
+    Ok(true)
 }
 
 fn show_main_window(app: &tauri::AppHandle) -> tauri::Result<()> {
@@ -34,7 +79,7 @@ fn show_main_window(app: &tauri::AppHandle) -> tauri::Result<()> {
 
     let window_url = app.state::<DesktopState>().window_url.clone();
     WebviewWindowBuilder::new(app, "main", WebviewUrl::External(window_url))
-        .title("Coomera SDR")
+        .title("RTL-TCP Studio")
         .inner_size(1440.0, 1100.0)
         .min_inner_size(900.0, 600.0)
         .center()
@@ -62,9 +107,29 @@ pub fn run() {
             let app_data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&app_data_dir)?;
 
-            let catalogue_path = env::var_os("RADAR_CATALOGUE_DB")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| app_data_dir.join("catalogue.sqlite3"));
+            let catalogue_path = if let Some(path) = env::var_os("RADAR_CATALOGUE_DB") {
+                PathBuf::from(path)
+            } else {
+                if let Some(legacy_app_data_dir) = app_data_dir
+                    .parent()
+                    .map(|parent| parent.join(LEGACY_BUNDLE_IDENTIFIER))
+                {
+                    match migrate_legacy_catalogue(&legacy_app_data_dir, &app_data_dir) {
+                        Ok(true) => tracing::info!(
+                            target: "rtl_adsb",
+                            path = %app_data_dir.join(CATALOGUE_FILE_NAME).display(),
+                            "migrated catalogue from legacy app data"
+                        ),
+                        Ok(false) => {}
+                        Err(error) => tracing::warn!(
+                            target: "rtl_adsb",
+                            %error,
+                            "could not migrate the legacy catalogue; starting with a new catalogue"
+                        ),
+                    }
+                }
+                app_data_dir.join(CATALOGUE_FILE_NAME)
+            };
             let address = env::var("RADAR_ADDR")
                 .unwrap_or_else(|_| "127.0.0.1:8000".to_owned())
                 .parse::<SocketAddr>()?;
@@ -78,7 +143,7 @@ pub fn run() {
 
             let (ready_tx, ready_rx) = mpsc::channel::<Result<(BackendController, Url), String>>();
             let backend_thread = thread::Builder::new()
-                .name("coomera-sdr-backend".to_owned())
+                .name("rtl-tcp-studio-backend".to_owned())
                 .spawn(move || {
                     let runtime = match tokio::runtime::Builder::new_multi_thread()
                         .enable_all()
@@ -134,8 +199,10 @@ pub fn run() {
                 quitting: AtomicBool::new(false),
             });
 
-            let open_item = MenuItem::with_id(app, "open", "Open Coomera SDR", true, None::<&str>)?;
-            let quit_item = MenuItem::with_id(app, "quit", "Quit Coomera SDR", true, None::<&str>)?;
+            let open_item =
+                MenuItem::with_id(app, "open", "Open RTL-TCP Studio", true, None::<&str>)?;
+            let quit_item =
+                MenuItem::with_id(app, "quit", "Quit RTL-TCP Studio", true, None::<&str>)?;
             let tray_menu = Menu::with_items(app, &[&open_item, &quit_item])?;
             let icon = app
                 .default_window_icon()
@@ -178,7 +245,7 @@ pub fn run() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("error while building Coomera SDR");
+        .expect("error while building RTL-TCP Studio");
 
     app.run(|app_handle, event| match event {
         RunEvent::ExitRequested { code, api, .. } => {
@@ -208,4 +275,103 @@ pub fn run() {
         }
         _ => {}
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static NEXT_TEMP_DIR: AtomicUsize = AtomicUsize::new(0);
+
+    struct TestDirectory(PathBuf);
+
+    impl TestDirectory {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "rtl-tcp-studio-migration-{}-{}",
+                std::process::id(),
+                NEXT_TEMP_DIR.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir_all(&path).expect("test directory should be created");
+            Self(path)
+        }
+    }
+
+    impl Drop for TestDirectory {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn create_catalogue(path: &Path, title: &str) {
+        let connection = Connection::open(path).expect("test catalogue should open");
+        connection
+            .execute_batch("CREATE TABLE entries (title TEXT NOT NULL);")
+            .expect("test catalogue schema should be created");
+        connection
+            .execute("INSERT INTO entries (title) VALUES (?1)", [title])
+            .expect("test catalogue entry should be inserted");
+    }
+
+    fn read_title(path: &Path) -> String {
+        let connection = Connection::open(path).expect("test catalogue should open");
+        connection
+            .query_row("SELECT title FROM entries LIMIT 1", [], |row| row.get(0))
+            .expect("test catalogue title should be readable")
+    }
+
+    #[test]
+    fn copies_the_legacy_catalogue_to_the_new_app_data_directory() {
+        let root = TestDirectory::new();
+        let legacy = root.0.join("legacy");
+        let current = root.0.join("current");
+        std::fs::create_dir_all(&legacy).expect("legacy directory should be created");
+        std::fs::create_dir_all(&current).expect("current directory should be created");
+        create_catalogue(&legacy.join(CATALOGUE_FILE_NAME), "Airband");
+
+        assert!(
+            migrate_legacy_catalogue(&legacy, &current)
+                .expect("catalogue migration should succeed")
+        );
+        assert_eq!(read_title(&current.join(CATALOGUE_FILE_NAME)), "Airband");
+        assert!(legacy.join(CATALOGUE_FILE_NAME).is_file());
+        assert!(
+            !current
+                .join(format!("{CATALOGUE_FILE_NAME}.migrating"))
+                .exists()
+        );
+    }
+
+    #[test]
+    fn keeps_an_existing_catalogue_instead_of_overwriting_it() {
+        let root = TestDirectory::new();
+        let legacy = root.0.join("legacy");
+        let current = root.0.join("current");
+        std::fs::create_dir_all(&legacy).expect("legacy directory should be created");
+        std::fs::create_dir_all(&current).expect("current directory should be created");
+        create_catalogue(&legacy.join(CATALOGUE_FILE_NAME), "Legacy");
+        create_catalogue(&current.join(CATALOGUE_FILE_NAME), "Existing");
+
+        assert!(
+            !migrate_legacy_catalogue(&legacy, &current)
+                .expect("existing catalogue should be left in place")
+        );
+        assert_eq!(read_title(&current.join(CATALOGUE_FILE_NAME)), "Existing");
+    }
+
+    #[test]
+    fn does_nothing_when_the_legacy_catalogue_is_missing() {
+        let root = TestDirectory::new();
+        let legacy = root.0.join("legacy");
+        let current = root.0.join("current");
+        std::fs::create_dir_all(&legacy).expect("legacy directory should be created");
+        std::fs::create_dir_all(&current).expect("current directory should be created");
+
+        assert!(
+            !migrate_legacy_catalogue(&legacy, &current)
+                .expect("missing legacy catalogue should be skipped")
+        );
+        assert!(!current.join(CATALOGUE_FILE_NAME).exists());
+    }
 }

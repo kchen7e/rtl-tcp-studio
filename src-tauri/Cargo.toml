@@ -1,15 +1,15 @@
 [package]
-name = "coomera-sdr-desktop"
+name = "rtl-tcp-studio-desktop"
 version = "0.1.0"
-description = "Coomera SDR desktop shell"
+description = "RTL-TCP Studio desktop shell"
 edition = "2024"
 
 [lib]
-name = "coomera_sdr_desktop_lib"
+name = "rtl_tcp_studio_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [[bin]]
-name = "coomera-sdr"
+name = "rtl-tcp-studio"
 path = "src/main.rs"
 
 [build-dependencies]
@@ -17,6 +17,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 rtl-adsb = { path = ".." }
+rusqlite = { version = "0.44.0", default-features = false, features = ["bundled", "backup"] }
 tauri = { version = "2", features = ["tray-icon"] }
 tokio = { version = "1.55.0", features = ["rt-multi-thread"] }
 tracing = "0.1"

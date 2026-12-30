@@ -45,7 +45,7 @@ export function ClientSessionGate({
           )}
         </span>
         <p className="mt-4 text-[10px] font-medium tracking-[0.18em] text-primary uppercase">
-          Coomera SDR
+          RTL-TCP Studio
         </p>
         <h1 className="mt-1 text-lg font-medium text-slate-50">{title}</h1>
         <p className="mt-2 text-sm leading-relaxed text-muted-foreground">

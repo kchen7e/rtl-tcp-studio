@@ -1,5 +1,5 @@
 {
-  "name": "rtl-adsb-frontend",
+  "name": "rtl-tcp-studio-frontend",
   "private": true,
   "version": "0.1.0",
   "type": "module",

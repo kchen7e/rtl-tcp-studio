@@ -203,7 +203,7 @@ function ReceiverApp() {
           </span>
           <div className="min-w-0">
             <h1 className="text-[17px] leading-tight font-semibold tracking-[-0.01em] text-slate-50 max-sm:text-[15px]">
-              Coomera SDR
+              RTL-TCP Studio
             </h1>
             <p className="text-[11px] leading-snug text-muted-foreground max-sm:text-[10px]">
               ADS-B radar · AIS maritime · FM/AM radio · RF spectrum
