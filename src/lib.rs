@@ -3,6 +3,7 @@
 mod api;
 mod catalogue;
 mod client;
+mod dsp;
 mod flight;
 mod hardware;
 mod maritime;

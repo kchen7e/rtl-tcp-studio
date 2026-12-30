@@ -19,7 +19,7 @@ use crate::{
     client::ClientGate,
     flight::model::PlanesResponse,
     maritime::model::VesselsResponse,
-    radio::SpectrumFrame,
+    spectrum::SpectrumFrame,
     tuner::{ReceiverSnapshot, TunerController},
 };
 
@@ -153,7 +153,7 @@ async fn run_control_socket(mut socket: WebSocket, receiver: TunerController, ga
     let mut receiver_events = receiver.subscribe_receiver_events();
     let initial_receiver = receiver_events.borrow_and_update().clone();
     let mut shutdown = receiver.subscribe_shutdown();
-    let mut radio_spectrum = receiver.radio().subscribe_spectrum();
+    let mut spectrum_frames = receiver.subscribe_spectrum();
     let mut spectrum_enabled = true;
     let mut view: Option<ControlView> = None;
 
@@ -215,7 +215,7 @@ async fn run_control_socket(mut socket: WebSocket, receiver: TunerController, ga
                     }
                 }
             }
-            result = radio_spectrum.recv(), if spectrum_enabled => {
+            result = spectrum_frames.recv(), if spectrum_enabled => {
                 match result {
                     Ok(frame) => {
                         if view == Some(ControlView::Spectrum)

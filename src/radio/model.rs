@@ -76,6 +76,12 @@ pub struct RadioSettings {
     pub noise_suppression: bool,
 }
 
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct RadioModuleState {
+    pub config: RadioConfig,
+    pub settings: RadioSettings,
+}
+
 impl Default for RadioSettings {
     fn default() -> Self {
         Self {
@@ -129,12 +135,4 @@ pub fn validate_radio_config(config: &RadioConfig) -> Result<(), String> {
         ));
     }
     Ok(())
-}
-
-#[derive(Debug, Serialize)]
-pub struct SpectrumFrame {
-    pub center_hz: u64,
-    pub sample_rate_hz: u32,
-    pub bin_width_hz: f32,
-    pub bins: Vec<f32>,
 }

@@ -20,36 +20,11 @@ mod tests {
 
     use rustfft::num_complex::Complex32;
 
+    use crate::dsp::SPECTRUM_BIN_COUNT;
+
     use super::dsp::*;
     use super::*;
     use nnnoiseless::DenoiseState;
-
-    #[test]
-    fn spectrum_finds_a_tone_in_the_expected_bin() {
-        let tone_hz = 100_000.0_f32;
-        let iq: Vec<Complex32> = (0..FFT_SIZE)
-            .map(|index| {
-                let phase = TAU * tone_hz * index as f32 / RADIO_SAMPLE_RATE as f32;
-                Complex32::new(phase.cos() * 0.5, phase.sin() * 0.5)
-            })
-            .collect();
-
-        let mut analyser = SpectrumAnalyser::new();
-        let frame = analyser.analyse(&iq, 100_000_000);
-        let peak = frame
-            .bins
-            .iter()
-            .enumerate()
-            .max_by(|(_, left), (_, right)| left.total_cmp(right))
-            .map(|(index, _)| index)
-            .unwrap();
-
-        let expected = (((tone_hz / RADIO_SAMPLE_RATE as f32) * FFT_SIZE as f32).round() as usize)
-            .saturating_add(FFT_SIZE / 2)
-            / (FFT_SIZE / SPECTRUM_BIN_COUNT);
-        assert!(peak.abs_diff(expected) <= 1);
-        assert_eq!(frame.bins.len(), SPECTRUM_BIN_COUNT);
-    }
 
     #[test]
     fn decimator_reduces_the_sample_rate() {
@@ -121,23 +96,14 @@ mod tests {
     #[test]
     fn channel_snr_moves_above_the_noise_floor_for_a_centre_signal() {
         let mut flat = vec![-100.0_f32; SPECTRUM_BIN_COUNT];
-        let frame = SpectrumFrame {
-            center_hz: 100_000_000,
-            sample_rate_hz: RADIO_SAMPLE_RATE,
-            bin_width_hz: RADIO_SAMPLE_RATE as f32 / SPECTRUM_BIN_COUNT as f32,
-            bins: flat.clone(),
-        };
-        assert!(channel_snr_db(&frame, Modulation::Nfm).abs() < 0.01);
+        let bin_width_hz = RADIO_SAMPLE_RATE as f32 / SPECTRUM_BIN_COUNT as f32;
+        assert!(channel_snr_db(&flat, bin_width_hz, Modulation::Nfm).abs() < 0.01);
 
         let centre = flat.len() / 2;
         for bin in &mut flat[centre - 4..=centre + 4] {
             *bin = -60.0;
         }
-        let signal_frame = SpectrumFrame {
-            bins: flat,
-            ..frame
-        };
-        assert!(channel_snr_db(&signal_frame, Modulation::Nfm) > 30.0);
+        assert!(channel_snr_db(&flat, bin_width_hz, Modulation::Nfm) > 30.0);
     }
 
     #[test]

@@ -5,6 +5,8 @@ import type {
   RadioConfig,
   RadioSettings,
   ReceiverStatus,
+  SpectrumConfig,
+  SpectrumSettings,
 } from './types'
 import { getActiveClientToken } from './client-session'
 
@@ -68,11 +70,21 @@ export function tuneRadio(config: RadioConfig): Promise<ReceiverStatus> {
   })
 }
 
-export function tuneSpectrum(config: RadioConfig): Promise<ReceiverStatus> {
+export function tuneSpectrum(config: SpectrumConfig): Promise<ReceiverStatus> {
   return receiverRequest<ReceiverStatus>('/api/spectrum/tune', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(config),
+  })
+}
+
+export function setSpectrumSettings(
+  settings: SpectrumSettings,
+): Promise<ReceiverStatus> {
+  return receiverRequest<ReceiverStatus>('/api/spectrum/settings', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(settings),
   })
 }
 

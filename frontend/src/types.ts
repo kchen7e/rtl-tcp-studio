@@ -99,9 +99,22 @@ export interface RadioModuleState {
   settings: RadioSettings
 }
 
-export interface RadioModulesStatus {
+export interface SpectrumConfig {
+  frequency_hz: number
+}
+
+export interface SpectrumSettings {
+  gain_tenths_db: number | null
+}
+
+export interface SpectrumModuleState {
+  config: SpectrumConfig
+  settings: SpectrumSettings
+}
+
+export interface ReceiverModulesStatus {
   radio: RadioModuleState
-  spectrum: RadioModuleState
+  spectrum: SpectrumModuleState
 }
 
 export type ReceiverMode = 'radar' | 'maritime' | 'radio' | 'spectrum'
@@ -123,7 +136,7 @@ export interface ReceiverStatus {
   mode: ReceiverMode
   radio: RadioConfig
   settings: RadioSettings
-  radio_modules: RadioModulesStatus
+  modules: ReceiverModulesStatus
   tracking: TrackingTypeInfo
   sdr_enabled: boolean
 }

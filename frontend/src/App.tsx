@@ -20,6 +20,7 @@ import {
   retryReceiver,
   setRadioModulation,
   setRadioSettings as updateRadioSettings,
+  setSpectrumSettings,
   tuneRadio,
   tuneSpectrum,
 } from './api'
@@ -41,6 +42,9 @@ import type {
   RadioSettings,
   ReceiverMode,
   ReceiverStatus,
+  SpectrumConfig,
+  SpectrumModuleState,
+  SpectrumSettings,
 } from './types'
 import { useObserverLocation } from './useObserverLocation'
 import {
@@ -86,15 +90,15 @@ function ReceiverApp() {
   const [receiverStatus, setReceiverStatus] =
     useState<ReceiverStatus | null>(initialStatus)
   const [radioModule, setRadioModule] = useState<RadioModuleState>(
-    initialStatus?.radio_modules?.radio ?? {
+    initialStatus?.modules?.radio ?? {
       config: initialStatus?.radio ?? DEFAULT_RADIO_CONFIG,
       settings: initialStatus?.settings ?? DEFAULT_RADIO_SETTINGS,
     },
   )
-  const [spectrumModule, setSpectrumModule] = useState<RadioModuleState>(
-    initialStatus?.radio_modules?.spectrum ?? {
+  const [spectrumModule, setSpectrumModule] = useState<SpectrumModuleState>(
+    initialStatus?.modules?.spectrum ?? {
       config: DEFAULT_SPECTRUM_CONFIG,
-      settings: DEFAULT_RADIO_SETTINGS,
+      settings: { gain_tenths_db: null },
     },
   )
   const [switching, setSwitching] = useState(false)
@@ -108,16 +112,22 @@ function ReceiverApp() {
 
   const applyStatus = (status: ReceiverStatus) => {
     setReceiverStatus(status)
-    setRadioModule(status.radio_modules.radio)
-    setSpectrumModule(status.radio_modules.spectrum)
+    setRadioModule(status.modules.radio)
+    setSpectrumModule(status.modules.spectrum)
   }
 
   const handleRadioTune = async (nextConfig: RadioConfig) => {
     applyStatus(await tuneRadio(nextConfig))
   }
 
-  const handleSpectrumTune = async (nextConfig: RadioConfig) => {
+  const handleSpectrumTune = async (nextConfig: SpectrumConfig) => {
     applyStatus(await tuneSpectrum(nextConfig))
+  }
+
+  const handleSpectrumSettingsChange = async (
+    settings: SpectrumSettings,
+  ) => {
+    applyStatus(await setSpectrumSettings(settings))
   }
 
   const handleRetryReceiver = async () => {
@@ -175,8 +185,6 @@ function ReceiverApp() {
   }
 
   const sdrEnabled = receiverStatus?.sdr_enabled ?? false
-  const activeRadioConfig =
-    activeModule === 'spectrum' ? spectrumModule.config : radioModule.config
   const flightTrackingLabel = receiverStatus?.tracking.name ?? '1090 MHz'
   const headerStatus = switching
     ? 'Switching…'
@@ -184,7 +192,9 @@ function ReceiverApp() {
       ? flightTrackingLabel
       : activeModule === 'maritime'
         ? 'AIS · channels A/B'
-        : `${getModulationOption(activeRadioConfig.modulation).label} · ${formatFrequency(activeRadioConfig.frequency_hz)}`
+        : activeModule === 'spectrum'
+          ? `Spectrum · ${formatFrequency(spectrumModule.config.frequency_hz)}`
+          : `${getModulationOption(radioModule.config.modulation).label} · ${formatFrequency(radioModule.config.frequency_hz)}`
   const receiverDetail =
     activeModule === 'flight'
       ? FLIGHT_1090_DETAIL
@@ -327,8 +337,7 @@ function ReceiverApp() {
           onRetryReceiver={() => void handleRetryReceiver()}
           retryingReceiver={retryingReceiver}
           onTune={handleSpectrumTune}
-          onModulationChange={handleModulationChange}
-          onSettingsChange={handleSettingsChange}
+          onSettingsChange={handleSpectrumSettingsChange}
         />
       </TabsContent>
 

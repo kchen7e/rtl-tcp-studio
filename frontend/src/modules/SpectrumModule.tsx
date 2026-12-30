@@ -18,22 +18,20 @@ import {
 import { ReceiverNotice } from '../ReceiverNotice'
 import { useReceiverConnection } from '../useReceiverConnection'
 import type {
-  Modulation,
-  RadioConfig,
-  RadioSettings,
+  SpectrumConfig,
+  SpectrumSettings,
 } from '../types'
 import { SpectrumCanvas } from './SpectrumCanvas'
-import { TunerControls } from './TunerControls'
+import { SpectrumControls } from './SpectrumControls'
 
 interface SpectrumModuleProps {
-  config: RadioConfig
-  settings: RadioSettings
+  config: SpectrumConfig
+  settings: SpectrumSettings
   sdrEnabled: boolean
   onRetryReceiver: () => void
   retryingReceiver: boolean
-  onTune: (config: RadioConfig) => Promise<void>
-  onModulationChange: (modulation: Modulation) => Promise<void>
-  onSettingsChange: (settings: RadioSettings) => Promise<void>
+  onTune: (config: SpectrumConfig) => Promise<void>
+  onSettingsChange: (settings: SpectrumSettings) => Promise<void>
 }
 
 export function SpectrumModule({
@@ -43,7 +41,6 @@ export function SpectrumModule({
   onRetryReceiver,
   retryingReceiver,
   onTune,
-  onModulationChange,
   onSettingsChange,
 }: SpectrumModuleProps) {
   const connection = useReceiverConnection()
@@ -71,7 +68,7 @@ export function SpectrumModule({
       Math.max(MIN_FREQUENCY_HZ, rounded),
     )
     try {
-      await onTune({ ...config, frequency_hz: clamped })
+      await onTune({ frequency_hz: clamped })
       setErrorMessage(null)
     } catch (error) {
       setErrorMessage(
@@ -92,7 +89,7 @@ export function SpectrumModule({
           <h2 className="text-xl font-semibold tracking-tight">Full spectrum</h2>
           <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
             Live FFT and waterfall from the tuner. Spectrum keeps its own
-            frequency and reception settings, separate from Radio. One RTL-SDR
+            frequency and tuner gain, separate from Radio. One RTL-SDR
             shows a 1.2 MHz slice at a time; tune the centre frequency to explore
             more of the RF spectrum.
           </p>
@@ -159,13 +156,12 @@ export function SpectrumModule({
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <TunerControls
+          <SpectrumControls
             key={config.frequency_hz}
             config={config}
             settings={settings}
             disabled={!sdrEnabled}
             onTune={onTune}
-            onModulationChange={onModulationChange}
             onSettingsChange={onSettingsChange}
           />
         </CardContent>

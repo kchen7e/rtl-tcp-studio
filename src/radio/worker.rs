@@ -11,6 +11,7 @@ use std::{
 use tracing::debug;
 
 use crate::{
+    dsp::{SPECTRUM_BIN_COUNT, SpectrumAnalyser, normalise_iq},
     hardware::rtl_tcp::{RtlTcpSession, SampleReader, SampleStream},
     tuner::ReceiverIssueReporter,
 };
@@ -219,9 +220,12 @@ fn receive_radio_samples(
         }
 
         let iq = normalise_iq(&raw);
-        let frame = spectrum.analyse(&iq, config.frequency_hz);
-        let snr_db = channel_snr_db(&frame, config.modulation);
-        let _ = state.spectrum_tx.send(Arc::new(frame));
+        let bins = spectrum.analyse_bins(&iq);
+        let snr_db = channel_snr_db(
+            &bins,
+            RADIO_SAMPLE_RATE as f32 / SPECTRUM_BIN_COUNT as f32,
+            config.modulation,
+        );
 
         demodulated.clear();
         demodulator.demodulate(&iq, &mut demodulated);

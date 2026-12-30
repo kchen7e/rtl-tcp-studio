@@ -13,6 +13,7 @@ use tracing::{debug, info};
 
 use crate::{
     radio::{Modulation, RadioConfig, RadioSettings, RadioState, validate_radio_config},
+    spectrum::{SpectrumConfig, SpectrumSettings, validate_spectrum_config},
     tuner::{TunerController, TunerStatus},
 };
 
@@ -22,26 +23,7 @@ pub(super) async fn tune_radio(
     State(receiver): State<TunerController>,
     Json(config): Json<RadioConfig>,
 ) -> Result<Json<TunerStatus>, ApiError> {
-    tune_radio_module(receiver, config, false).await
-}
-
-pub(super) async fn tune_spectrum(
-    State(receiver): State<TunerController>,
-    Json(config): Json<RadioConfig>,
-) -> Result<Json<TunerStatus>, ApiError> {
-    tune_radio_module(receiver, config, true).await
-}
-
-async fn tune_radio_module(
-    receiver: TunerController,
-    config: RadioConfig,
-    spectrum: bool,
-) -> Result<Json<TunerStatus>, ApiError> {
-    let operation = if spectrum {
-        "spectrum.tune"
-    } else {
-        "radio.tune"
-    };
+    let operation = "radio.tune";
     validate_radio_config(&config)
         .map_err(|message| api_failure(operation, StatusCode::BAD_REQUEST, message))?;
     info!(
@@ -52,21 +34,15 @@ async fn tune_radio_module(
         "API request"
     );
 
-    let result = tokio::task::spawn_blocking(move || {
-        if spectrum {
-            receiver.activate_spectrum(config)
-        } else {
-            receiver.activate_radio(config)
-        }
-    })
-    .await
-    .map_err(|error| {
-        api_failure(
-            operation,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("receiver switch failed: {error}"),
-        )
-    })?;
+    let result = tokio::task::spawn_blocking(move || receiver.activate_radio(config))
+        .await
+        .map_err(|error| {
+            api_failure(
+                operation,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("receiver switch failed: {error}"),
+            )
+        })?;
     let status = result
         .map_err(|message| api_failure(operation, StatusCode::SERVICE_UNAVAILABLE, message))?;
     info!(
@@ -76,6 +52,42 @@ async fn tune_radio_module(
         frequency_hz = status.radio.frequency_hz,
         modulation = ?status.radio.modulation,
         gain_tenths_db = ?status.settings.gain_tenths_db,
+        "receiver updated"
+    );
+    Ok(Json(status))
+}
+
+pub(super) async fn tune_spectrum(
+    State(receiver): State<TunerController>,
+    Json(config): Json<SpectrumConfig>,
+) -> Result<Json<TunerStatus>, ApiError> {
+    let operation = "spectrum.tune";
+    validate_spectrum_config(&config)
+        .map_err(|message| api_failure(operation, StatusCode::BAD_REQUEST, message))?;
+    info!(
+        target: "rtl_adsb::api",
+        operation,
+        frequency_hz = config.frequency_hz,
+        "API request"
+    );
+
+    let result = tokio::task::spawn_blocking(move || receiver.activate_spectrum(config))
+        .await
+        .map_err(|error| {
+            api_failure(
+                operation,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("receiver switch failed: {error}"),
+            )
+        })?;
+    let status = result
+        .map_err(|message| api_failure(operation, StatusCode::SERVICE_UNAVAILABLE, message))?;
+    info!(
+        target: "rtl_adsb::api",
+        operation,
+        mode = ?status.mode,
+        frequency_hz = status.modules.spectrum.config.frequency_hz,
+        gain_tenths_db = ?status.modules.spectrum.settings.gain_tenths_db,
         "receiver updated"
     );
     Ok(Json(status))
@@ -153,6 +165,37 @@ pub(super) async fn set_radio_settings(
         bandwidth_hz = ?status.settings.bandwidth_hz,
         deemphasis_us = ?status.settings.deemphasis_us,
         noise_suppression = status.settings.noise_suppression,
+        "receiver updated"
+    );
+    Ok(Json(status))
+}
+
+pub(super) async fn set_spectrum_settings(
+    State(receiver): State<TunerController>,
+    Json(settings): Json<SpectrumSettings>,
+) -> Result<Json<TunerStatus>, ApiError> {
+    info!(
+        target: "rtl_adsb::api",
+        operation = "spectrum.settings",
+        gain_tenths_db = ?settings.gain_tenths_db,
+        "API request"
+    );
+    let result = tokio::task::spawn_blocking(move || receiver.set_spectrum_settings(settings))
+        .await
+        .map_err(|error| {
+            api_failure(
+                "spectrum.settings",
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("receiver update failed: {error}"),
+            )
+        })?;
+    let status = result
+        .map_err(|message| api_failure("spectrum.settings", StatusCode::CONFLICT, message))?;
+    info!(
+        target: "rtl_adsb::api",
+        operation = "spectrum.settings",
+        mode = ?status.mode,
+        gain_tenths_db = ?status.modules.spectrum.settings.gain_tenths_db,
         "receiver updated"
     );
     Ok(Json(status))

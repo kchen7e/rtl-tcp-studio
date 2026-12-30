@@ -157,9 +157,9 @@ it, for example `RUST_LOG=rtl_adsb=warn cargo run`.
 The logging levels follow the API boundary and failure-handling path:
 
 - **INFO** records each receiver-changing API request and its result: Radio and
-  Spectrum tune, modulation change, reception settings change, Flight/Maritime
-  activation, and catalogue refresh. It also records the initial receiver
-  profile and shutdown.
+  Spectrum tune, Radio modulation change, Radio and Spectrum settings changes,
+  Flight/Maritime activation, and catalogue refresh. It also records the
+  initial receiver profile and shutdown.
 - **DEBUG** records internal tuner, `rtl_tcp`, hardware and worker steps,
   read-only API requests, control-session and stream lifecycles, and normal
   worker activity. Periodic snapshot ticks are not logged.
@@ -172,10 +172,12 @@ The logging levels follow the API boundary and failure-handling path:
 
 There is one tuner and therefore one receive mode at a time. Flight uses the
 RTL-SDR at 1,090 MHz; Maritime uses it at 162.000 MHz for AIS; Radio and
-Spectrum share the same dongle while keeping separate frequency, modulation and
-reception settings. Switching profiles stops the previous worker, retunes the
-receiver to the selected module's saved configuration and starts only that
-worker, so the other receivers pause until selected again. If
+Spectrum share the same dongle while keeping separate configurations. Radio
+owns modulation, audio reception settings and its audio worker. Spectrum owns
+its centre frequency, tuner gain and a dedicated FFT-only worker with no
+demodulator or audio path. Switching profiles stops the previous worker,
+retunes the receiver to the selected module's saved configuration and starts
+only that worker, so the other receivers pause until selected again. If
 `RADAR_DISABLE_SDR` is set, mode switches update the API state but no worker
 starts.
 
@@ -415,10 +417,11 @@ The reception settings also apply immediately without retuning:
   speech, so it is experimental and may affect non-speech audio.
 
 The Spectrum module shows a live 1.2 MHz RF slice (1024 display bins) with a
-waterfall. It keeps its own frequency, modulation and reception settings,
-independent of the Radio module, and starts at 433.920 MHz AM while Radio
-starts at 90.9 MHz WFM. Tune the centre frequency to inspect another part of
-the spectrum; an RTL-SDR cannot show its full frequency range at once.
+waterfall. Its dedicated worker computes FFT frames from raw IQ without
+demodulation or audio. Spectrum keeps its own frequency and tuner gain,
+independent of the Radio module, and starts at 433.920 MHz while Radio starts
+at 90.9 MHz WFM. Tune the centre frequency to inspect another part of the
+spectrum; an RTL-SDR cannot show its full frequency range at once.
 
 The accepted tuning range is 0.5–1766 MHz, but real reception depends on the
 dongle and antenna. Standard R820T tuners cover roughly 24–1766 MHz. HF and
@@ -492,9 +495,10 @@ station is on air.
   `stale`.
 - `GET /api/tracking/types` returns the current tracking type and the
   tracking/protocol registry with availability and unavailable reasons.
-- `GET /api/receiver/status` returns the active receiver mode, active radio
-  settings, both `radio_modules.radio` and `radio_modules.spectrum` saved
-  configurations, and active tracking type metadata.
+- `GET /api/receiver/status` returns the active receiver mode, Radio's config
+  and settings, saved module states under `modules.radio` and
+  `modules.spectrum`, and active tracking type metadata. The Spectrum state
+  contains its frequency and tuner gain only.
 - `GET /api/maritime/vessels` returns visible AIS contacts. The response
   contains `count`, `active_secs`, `expiry_secs` and a `vessels` array. Each
   contact includes `mmsi`, `kind` (`vessel` or `aid_to_navigation`), `name`,
@@ -504,19 +508,20 @@ station is on air.
   `beam_metres`, `msgs`, `first_seen`, `last_seen`, `age_sec` and `stale`.
 - `POST /api/radio/tune` accepts `frequency_hz` and `modulation`, switches to
   Radio mode and tunes the receiver using the Radio module's saved settings.
-- `POST /api/spectrum/tune` accepts `frequency_hz` and `modulation`, switches
+- `POST /api/spectrum/tune` accepts `frequency_hz`, switches
   to Spectrum mode and tunes the receiver using the Spectrum module's saved
   settings.
+- `POST /api/spectrum/settings` accepts `gain_tenths_db` and changes the active
+  Spectrum worker's tuner gain without retuning its frequency.
 - `POST /api/radio/modulation` accepts `modulation` and changes only the software
-  demodulation mode of the active Radio or Spectrum module.
+  demodulation mode while Radio mode is active.
 - `POST /api/radio/settings` accepts `gain_tenths_db`, `squelch_db`,
   `bandwidth_hz`, `deemphasis_us` and `noise_suppression` and applies reception
-  settings to the active Radio or Spectrum module without retuning the
-  frequency.
-- `POST /api/radar/activate` stops any Radio or Maritime worker and returns to
-  Flight mode.
-- `POST /api/maritime/activate` stops any Radio or Flight worker and switches to
-  Maritime AIS mode.
+  settings while Radio mode is active without retuning the frequency.
+- `POST /api/radar/activate` stops any Radio, Spectrum or Maritime worker and
+  returns to Flight mode.
+- `POST /api/maritime/activate` stops any Radio, Spectrum or Flight worker and
+  switches to Maritime AIS mode.
 - `POST /api/receiver/retry` restarts the active mode's worker and `rtl_tcp`
   session, publishing the result through the control WebSocket.
 - `GET /api/radio/audio` is a WebSocket of little-endian signed 16-bit mono PCM
@@ -562,6 +567,7 @@ pnpm run build
 src/main.rs           Environment loading, wiring, listener and graceful shutdown
 src/lib.rs            Reusable embedded backend server API
 src/client.rs         Single-client ownership gate and per-tab session token
+src/dsp.rs            Shared IQ normalisation and FFT analysis
 src/api/              HTTP/WebSocket/control handlers only (flight, maritime, radio, catalogue, tuner, tracking, control)
 src/tuner/            The single-tuner coordinator: mode switching, workers, shutdown signal
 src/hardware/         App-owned rtl_tcp process, persistent TCP session, sample fan-out and tuning commands
@@ -580,11 +586,14 @@ src/maritime/         Maritime AIS profile
 src/radio/            Analog radio feature
   mod.rs              Radio module preset and exports
   model.rs            Modulation, config, settings and validation
-  state.rs            Shared radio state and audio/spectrum broadcast channels
-  dsp.rs              Demodulator, decimator, spectrum, SNR, de-emphasis and RNNoise
+  state.rs            Shared radio state and audio broadcast channel
+  dsp.rs              Demodulator, decimator, channel SNR, de-emphasis and RNNoise
   worker.rs           Radio worker loop and tuning updates
 src/spectrum/         RF spectrum feature
-  mod.rs              Spectrum module preset; shares IQ/FFT processing with Radio
+  mod.rs              Spectrum module preset and exports
+  model.rs            Frequency, tuner gain, validation and spectrum frame DTOs
+  state.rs            Spectrum frame broadcast channel
+  worker.rs           FFT-only spectrum worker and live tuning updates
 src/catalogue/        Frequency catalogue feature
   model.rs            Catalogue query and response DTOs
   store.rs            SQLite schema, migrations and queries

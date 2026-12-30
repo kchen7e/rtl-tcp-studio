@@ -300,16 +300,21 @@ async fn receiver_status_returns_the_initial_radio_configuration() {
     assert_eq!(payload["radio"]["frequency_hz"], 90_900_000);
     assert_eq!(payload["radio"]["modulation"], "wfm");
     assert_eq!(
-        payload["radio_modules"]["radio"]["config"]["frequency_hz"],
+        payload["modules"]["radio"]["config"]["frequency_hz"],
         90_900_000
     );
     assert_eq!(
-        payload["radio_modules"]["spectrum"]["config"]["frequency_hz"],
+        payload["modules"]["spectrum"]["config"]["frequency_hz"],
         433_920_000
     );
+    assert!(
+        payload["modules"]["spectrum"]["config"]
+            .get("modulation")
+            .is_none()
+    );
     assert_eq!(
-        payload["radio_modules"]["spectrum"]["config"]["modulation"],
-        "am"
+        payload["modules"]["spectrum"]["settings"]["gain_tenths_db"],
+        Value::Null
     );
     assert_eq!(payload["tracking"]["id"], "mode_s_1090");
     assert_eq!(payload["tracking"]["name"], "1090 MHz");
@@ -476,7 +481,6 @@ async fn radio_and_spectrum_keep_independent_configurations() {
                 .body(Body::from(
                     json!({
                         "frequency_hz": 433_920_000,
-                        "modulation": "am",
                     })
                     .to_string(),
                 ))
@@ -488,17 +492,17 @@ async fn radio_and_spectrum_keep_independent_configurations() {
     let payload: Value =
         serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(payload["mode"], "spectrum");
-    assert_eq!(payload["radio"]["frequency_hz"], 433_920_000);
+    assert_eq!(payload["radio"]["frequency_hz"], 124_700_000);
     assert_eq!(
-        payload["radio_modules"]["radio"]["config"]["frequency_hz"],
+        payload["modules"]["radio"]["config"]["frequency_hz"],
         124_700_000
     );
     assert_eq!(
-        payload["radio_modules"]["radio"]["settings"]["gain_tenths_db"],
+        payload["modules"]["radio"]["settings"]["gain_tenths_db"],
         496
     );
     assert_eq!(
-        payload["radio_modules"]["spectrum"]["config"]["frequency_hz"],
+        payload["modules"]["spectrum"]["config"]["frequency_hz"],
         433_920_000
     );
 
@@ -513,21 +517,17 @@ async fn radio_and_spectrum_keep_independent_configurations() {
         )
         .await
         .unwrap();
-    assert_eq!(response.status(), 200);
+    assert_eq!(response.status(), StatusCode::CONFLICT);
 
     let response = test_router(controller.clone())
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri("/api/radio/settings")
+                .uri("/api/spectrum/settings")
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(
                     json!({
                         "gain_tenths_db": 144,
-                        "squelch_db": null,
-                        "bandwidth_hz": null,
-                        "deemphasis_us": 75,
-                        "noise_suppression": true,
                     })
                     .to_string(),
                 ))
@@ -563,20 +563,12 @@ async fn radio_and_spectrum_keep_independent_configurations() {
     assert_eq!(payload["settings"]["gain_tenths_db"], 496);
     assert_eq!(payload["settings"]["squelch_db"], 12);
     assert_eq!(
-        payload["radio_modules"]["spectrum"]["config"]["frequency_hz"],
+        payload["modules"]["spectrum"]["config"]["frequency_hz"],
         433_920_000
     );
     assert_eq!(
-        payload["radio_modules"]["spectrum"]["config"]["modulation"],
-        "nfm"
-    );
-    assert_eq!(
-        payload["radio_modules"]["spectrum"]["settings"]["gain_tenths_db"],
+        payload["modules"]["spectrum"]["settings"]["gain_tenths_db"],
         144
-    );
-    assert_eq!(
-        payload["radio_modules"]["spectrum"]["settings"]["noise_suppression"],
-        true
     );
 }
 

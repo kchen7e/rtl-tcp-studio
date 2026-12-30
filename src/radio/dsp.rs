@@ -1,39 +1,12 @@
-use std::{f32::consts::TAU, sync::Arc};
+use std::f32::consts::TAU;
 
 use nnnoiseless::DenoiseState;
-use rustfft::{Fft, FftPlanner, num_complex::Complex32};
+use rustfft::num_complex::Complex32;
 
-use super::model::{AUDIO_SAMPLE_RATE, Modulation, RADIO_SAMPLE_RATE, SpectrumFrame};
+use super::model::{AUDIO_SAMPLE_RATE, Modulation, RADIO_SAMPLE_RATE};
 
 pub(super) const DECIMATION: usize = (RADIO_SAMPLE_RATE / AUDIO_SAMPLE_RATE) as usize;
-pub(super) const FFT_SIZE: usize = 4_096;
-pub(super) const SPECTRUM_BIN_COUNT: usize = 1_024;
 pub(super) const FILTER_TAPS: usize = 513;
-
-pub(super) fn normalise_iq(raw: &[u8]) -> Vec<Complex32> {
-    let (pairs, _) = raw.as_chunks::<2>();
-    let mut sum_i = 0.0_f32;
-    let mut sum_q = 0.0_f32;
-
-    for pair in pairs {
-        sum_i += (f32::from(pair[0]) - 127.5) / 127.5;
-        sum_q += (f32::from(pair[1]) - 127.5) / 127.5;
-    }
-
-    let count = pairs.len().max(1) as f32;
-    let mean_i = sum_i / count;
-    let mean_q = sum_q / count;
-
-    pairs
-        .iter()
-        .map(|pair| {
-            Complex32::new(
-                (f32::from(pair[0]) - 127.5) / 127.5 - mean_i,
-                (f32::from(pair[1]) - 127.5) / 127.5 - mean_q,
-            )
-        })
-        .collect()
-}
 
 pub(super) struct Deemphasis {
     alpha: f32,
@@ -108,20 +81,18 @@ impl VoiceDenoiser {
     }
 }
 
-pub(super) fn channel_snr_db(frame: &SpectrumFrame, modulation: Modulation) -> f32 {
-    if frame.bins.is_empty() || frame.bin_width_hz <= 0.0 {
+pub(super) fn channel_snr_db(bins: &[f32], bin_width_hz: f32, modulation: Modulation) -> f32 {
+    if bins.is_empty() || bin_width_hz <= 0.0 {
         return 0.0;
     }
-    let centre = frame.bins.len() / 2;
-    let half_bins =
-        (((modulation.rf_bandwidth_hz() / 2.0) / frame.bin_width_hz).ceil() as usize).max(1);
+    let centre = bins.len() / 2;
+    let half_bins = (((modulation.rf_bandwidth_hz() / 2.0) / bin_width_hz).ceil() as usize).max(1);
     let start = centre.saturating_sub(half_bins);
-    let end = (centre + half_bins + 1).min(frame.bins.len());
+    let end = (centre + half_bins + 1).min(bins.len());
     if start >= end {
         return 0.0;
     }
-    let powers = frame
-        .bins
+    let powers = bins
         .iter()
         .map(|decibels| 10.0_f32.powf(decibels / 10.0))
         .collect::<Vec<_>>();
@@ -260,60 +231,6 @@ impl Decimator {
                 }
                 out.push(total);
             }
-        }
-    }
-}
-
-pub(super) struct SpectrumAnalyser {
-    fft: Arc<dyn Fft<f32>>,
-    window: Vec<f32>,
-    window_sum: f32,
-    buffer: Vec<Complex32>,
-}
-
-impl SpectrumAnalyser {
-    pub(super) fn new() -> Self {
-        let mut planner = FftPlanner::<f32>::new();
-        let fft = planner.plan_fft_forward(FFT_SIZE);
-        let window: Vec<f32> = (0..FFT_SIZE)
-            .map(|index| 0.5 - 0.5 * (TAU * index as f32 / (FFT_SIZE - 1) as f32).cos())
-            .collect();
-        let window_sum: f32 = window.iter().sum();
-
-        Self {
-            fft,
-            window,
-            window_sum,
-            buffer: vec![Complex32::default(); FFT_SIZE],
-        }
-    }
-
-    pub(super) fn analyse(&mut self, iq: &[Complex32], centre_hz: u64) -> SpectrumFrame {
-        for index in 0..FFT_SIZE {
-            self.buffer[index] = iq[index] * self.window[index];
-        }
-        self.fft.process(&mut self.buffer);
-
-        let group_size = FFT_SIZE / SPECTRUM_BIN_COUNT;
-        let scale = 1.0 / (self.window_sum * self.window_sum);
-        let mut bins = Vec::with_capacity(SPECTRUM_BIN_COUNT);
-
-        for band in 0..SPECTRUM_BIN_COUNT {
-            let mut total = 0.0_f32;
-            for offset in 0..group_size {
-                let shifted_index = band * group_size + offset;
-                let natural_index = (shifted_index + FFT_SIZE / 2) % FFT_SIZE;
-                total += self.buffer[natural_index].norm_sqr();
-            }
-            let mean_power = total * scale / group_size as f32;
-            bins.push((10.0 * (mean_power + 1e-12).log10()).max(-120.0));
-        }
-
-        SpectrumFrame {
-            center_hz: centre_hz,
-            sample_rate_hz: RADIO_SAMPLE_RATE,
-            bin_width_hz: RADIO_SAMPLE_RATE as f32 / SPECTRUM_BIN_COUNT as f32,
-            bins,
         }
     }
 }
