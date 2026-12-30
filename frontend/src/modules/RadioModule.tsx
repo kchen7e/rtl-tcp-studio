@@ -61,9 +61,9 @@ export function RadioModule({
         <RadioTower aria-hidden="true" />
         <AlertTitle>One tuner, exclusive modes</AlertTitle>
         <AlertDescription>
-          Flight, Maritime and Radio/Spectrum share one RTL-SDR. Tuning the radio
-          pauses ADS-B and AIS reception; returning to Flight or Maritime
-          restores that receiver.
+          Flight, Maritime, Radio and Spectrum share one RTL-SDR. Radio and
+          Spectrum keep separate frequencies and reception settings; switching
+          retunes the receiver to the active module.
         </AlertDescription>
       </Alert>
 

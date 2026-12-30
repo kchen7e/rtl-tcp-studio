@@ -299,6 +299,18 @@ async fn receiver_status_returns_the_initial_radio_configuration() {
     assert_eq!(payload["sdr_enabled"], false);
     assert_eq!(payload["radio"]["frequency_hz"], 90_900_000);
     assert_eq!(payload["radio"]["modulation"], "wfm");
+    assert_eq!(
+        payload["radio_modules"]["radio"]["config"]["frequency_hz"],
+        90_900_000
+    );
+    assert_eq!(
+        payload["radio_modules"]["spectrum"]["config"]["frequency_hz"],
+        433_920_000
+    );
+    assert_eq!(
+        payload["radio_modules"]["spectrum"]["config"]["modulation"],
+        "am"
+    );
     assert_eq!(payload["tracking"]["id"], "mode_s_1090");
     assert_eq!(payload["tracking"]["name"], "1090 MHz");
     assert_eq!(
@@ -408,6 +420,164 @@ async fn radio_and_radar_modes_can_be_switched_without_an_sdr() {
         .to_bytes();
     let payload: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(payload["mode"], "radar");
+}
+
+#[tokio::test]
+async fn radio_and_spectrum_keep_independent_configurations() {
+    let controller = test_controller();
+
+    let response = test_router(controller.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/radio/tune")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "frequency_hz": 124_700_000,
+                        "modulation": "am",
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+
+    let response = test_router(controller.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/radio/settings")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "gain_tenths_db": 496,
+                        "squelch_db": 12,
+                        "bandwidth_hz": 3000,
+                        "deemphasis_us": 75,
+                        "noise_suppression": false,
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+
+    let response = test_router(controller.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/spectrum/tune")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "frequency_hz": 433_920_000,
+                        "modulation": "am",
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let payload: Value =
+        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(payload["mode"], "spectrum");
+    assert_eq!(payload["radio"]["frequency_hz"], 433_920_000);
+    assert_eq!(
+        payload["radio_modules"]["radio"]["config"]["frequency_hz"],
+        124_700_000
+    );
+    assert_eq!(
+        payload["radio_modules"]["radio"]["settings"]["gain_tenths_db"],
+        496
+    );
+    assert_eq!(
+        payload["radio_modules"]["spectrum"]["config"]["frequency_hz"],
+        433_920_000
+    );
+
+    let response = test_router(controller.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/radio/modulation")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "modulation": "nfm" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+
+    let response = test_router(controller.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/radio/settings")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "gain_tenths_db": 144,
+                        "squelch_db": null,
+                        "bandwidth_hz": null,
+                        "deemphasis_us": 75,
+                        "noise_suppression": true,
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+
+    let response = test_router(controller)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/radio/tune")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "frequency_hz": 124_700_000,
+                        "modulation": "am",
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let payload: Value =
+        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(payload["mode"], "radio");
+    assert_eq!(payload["radio"]["frequency_hz"], 124_700_000);
+    assert_eq!(payload["radio"]["modulation"], "am");
+    assert_eq!(payload["settings"]["gain_tenths_db"], 496);
+    assert_eq!(payload["settings"]["squelch_db"], 12);
+    assert_eq!(
+        payload["radio_modules"]["spectrum"]["config"]["frequency_hz"],
+        433_920_000
+    );
+    assert_eq!(
+        payload["radio_modules"]["spectrum"]["config"]["modulation"],
+        "nfm"
+    );
+    assert_eq!(
+        payload["radio_modules"]["spectrum"]["settings"]["gain_tenths_db"],
+        144
+    );
+    assert_eq!(
+        payload["radio_modules"]["spectrum"]["settings"]["noise_suppression"],
+        true
+    );
 }
 
 #[tokio::test]

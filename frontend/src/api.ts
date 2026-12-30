@@ -68,6 +68,14 @@ export function tuneRadio(config: RadioConfig): Promise<ReceiverStatus> {
   })
 }
 
+export function tuneSpectrum(config: RadioConfig): Promise<ReceiverStatus> {
+  return receiverRequest<ReceiverStatus>('/api/spectrum/tune', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(config),
+  })
+}
+
 export function setRadioModulation(
   modulation: Modulation,
 ): Promise<ReceiverStatus> {

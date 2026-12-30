@@ -91,8 +91,10 @@ export function SpectrumModule({
         <div>
           <h2 className="text-xl font-semibold tracking-tight">Full spectrum</h2>
           <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-            Live FFT and waterfall from the tuner. One RTL-SDR shows a 1.2 MHz
-            slice at a time; tune the centre frequency to explore more of the RF spectrum.
+            Live FFT and waterfall from the tuner. Spectrum keeps its own
+            frequency and reception settings, separate from Radio. One RTL-SDR
+            shows a 1.2 MHz slice at a time; tune the centre frequency to explore
+            more of the RF spectrum.
           </p>
         </div>
         <div className="text-right">

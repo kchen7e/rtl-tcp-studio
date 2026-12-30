@@ -94,7 +94,17 @@ export interface RadioSettings {
   noise_suppression: boolean
 }
 
-export type ReceiverMode = 'radar' | 'maritime' | 'radio'
+export interface RadioModuleState {
+  config: RadioConfig
+  settings: RadioSettings
+}
+
+export interface RadioModulesStatus {
+  radio: RadioModuleState
+  spectrum: RadioModuleState
+}
+
+export type ReceiverMode = 'radar' | 'maritime' | 'radio' | 'spectrum'
 
 export interface TrackingTypeInfo {
   id: string
@@ -113,6 +123,7 @@ export interface ReceiverStatus {
   mode: ReceiverMode
   radio: RadioConfig
   settings: RadioSettings
+  radio_modules: RadioModulesStatus
   tracking: TrackingTypeInfo
   sdr_enabled: boolean
 }

@@ -15,7 +15,9 @@ use catalogue::{get_catalogue, refresh_catalogue};
 use control::{control_socket, require_client};
 use flight::get_planes;
 use maritime::get_vessels;
-use radio::{radio_audio_socket, set_radio_modulation, set_radio_settings, tune_radio};
+use radio::{
+    radio_audio_socket, set_radio_modulation, set_radio_settings, tune_radio, tune_spectrum,
+};
 use tracking::get_tracking_types;
 use tuner::{activate_flight, activate_maritime, get_status, retry_receiver};
 
@@ -70,6 +72,7 @@ pub fn router(
         .route("/api/receiver/status", get(get_status))
         .route("/api/tracking/types", get(get_tracking_types))
         .route("/api/radio/tune", post(tune_radio))
+        .route("/api/spectrum/tune", post(tune_spectrum))
         .route("/api/radio/modulation", post(set_radio_modulation))
         .route("/api/radio/settings", post(set_radio_settings))
         .route("/api/radar/activate", post(activate_flight))

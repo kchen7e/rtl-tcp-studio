@@ -156,8 +156,8 @@ it, for example `RUST_LOG=rtl_adsb=warn cargo run`.
 
 The logging levels follow the API boundary and failure-handling path:
 
-- **INFO** records each receiver-changing API request and its result: radio
-  tune, modulation change, reception settings change, Flight/Maritime
+- **INFO** records each receiver-changing API request and its result: Radio and
+  Spectrum tune, modulation change, reception settings change, Flight/Maritime
   activation, and catalogue refresh. It also records the initial receiver
   profile and shutdown.
 - **DEBUG** records internal tuner, `rtl_tcp`, hardware and worker steps,
@@ -172,10 +172,12 @@ The logging levels follow the API boundary and failure-handling path:
 
 There is one tuner and therefore one receive mode at a time. Flight uses the
 RTL-SDR at 1,090 MHz; Maritime uses it at 162.000 MHz for AIS; Radio and
-Spectrum retune the same dongle to the selected frequency. Switching profiles
-stops the previous worker and starts only the selected one, so the other
-receivers pause until selected again. If `RADAR_DISABLE_SDR` is set, mode
-switches update the API state but no worker starts.
+Spectrum share the same dongle while keeping separate frequency, modulation and
+reception settings. Switching profiles stops the previous worker, retunes the
+receiver to the selected module's saved configuration and starts only that
+worker, so the other receivers pause until selected again. If
+`RADAR_DISABLE_SDR` is set, mode switches update the API state but no worker
+starts.
 
 In Flight mode an aircraft is active for 8 seconds after its last message, is
 dimmed with a dotted trail until 60 seconds, and is then removed from the
@@ -413,8 +415,10 @@ The reception settings also apply immediately without retuning:
   speech, so it is experimental and may affect non-speech audio.
 
 The Spectrum module shows a live 1.2 MHz RF slice (1024 display bins) with a
-waterfall. Tune the centre frequency to inspect another part of the spectrum;
-an RTL-SDR cannot show its full frequency range at once.
+waterfall. It keeps its own frequency, modulation and reception settings,
+independent of the Radio module, and starts at 433.920 MHz AM while Radio
+starts at 90.9 MHz WFM. Tune the centre frequency to inspect another part of
+the spectrum; an RTL-SDR cannot show its full frequency range at once.
 
 The accepted tuning range is 0.5–1766 MHz, but real reception depends on the
 dongle and antenna. Standard R820T tuners cover roughly 24–1766 MHz. HF and
@@ -488,8 +492,9 @@ station is on air.
   `stale`.
 - `GET /api/tracking/types` returns the current tracking type and the
   tracking/protocol registry with availability and unavailable reasons.
-- `GET /api/receiver/status` returns the active receiver mode, radio settings
-  and active tracking type metadata.
+- `GET /api/receiver/status` returns the active receiver mode, active radio
+  settings, both `radio_modules.radio` and `radio_modules.spectrum` saved
+  configurations, and active tracking type metadata.
 - `GET /api/maritime/vessels` returns visible AIS contacts. The response
   contains `count`, `active_secs`, `expiry_secs` and a `vessels` array. Each
   contact includes `mmsi`, `kind` (`vessel` or `aid_to_navigation`), `name`,
@@ -498,12 +503,16 @@ station is on air.
   `course_over_ground_degrees`, `heading_degrees`, `length_metres`,
   `beam_metres`, `msgs`, `first_seen`, `last_seen`, `age_sec` and `stale`.
 - `POST /api/radio/tune` accepts `frequency_hz` and `modulation`, switches to
-  Radio mode and tunes the receiver.
+  Radio mode and tunes the receiver using the Radio module's saved settings.
+- `POST /api/spectrum/tune` accepts `frequency_hz` and `modulation`, switches
+  to Spectrum mode and tunes the receiver using the Spectrum module's saved
+  settings.
 - `POST /api/radio/modulation` accepts `modulation` and changes only the software
-  demodulation mode while Radio mode is active.
+  demodulation mode of the active Radio or Spectrum module.
 - `POST /api/radio/settings` accepts `gain_tenths_db`, `squelch_db`,
   `bandwidth_hz`, `deemphasis_us` and `noise_suppression` and applies reception
-  settings without retuning the frequency.
+  settings to the active Radio or Spectrum module without retuning the
+  frequency.
 - `POST /api/radar/activate` stops any Radio or Maritime worker and returns to
   Flight mode.
 - `POST /api/maritime/activate` stops any Radio or Flight worker and switches to

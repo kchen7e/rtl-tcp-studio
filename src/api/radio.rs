@@ -22,30 +22,56 @@ pub(super) async fn tune_radio(
     State(receiver): State<TunerController>,
     Json(config): Json<RadioConfig>,
 ) -> Result<Json<TunerStatus>, ApiError> {
+    tune_radio_module(receiver, config, false).await
+}
+
+pub(super) async fn tune_spectrum(
+    State(receiver): State<TunerController>,
+    Json(config): Json<RadioConfig>,
+) -> Result<Json<TunerStatus>, ApiError> {
+    tune_radio_module(receiver, config, true).await
+}
+
+async fn tune_radio_module(
+    receiver: TunerController,
+    config: RadioConfig,
+    spectrum: bool,
+) -> Result<Json<TunerStatus>, ApiError> {
+    let operation = if spectrum {
+        "spectrum.tune"
+    } else {
+        "radio.tune"
+    };
     validate_radio_config(&config)
-        .map_err(|message| api_failure("radio.tune", StatusCode::BAD_REQUEST, message))?;
+        .map_err(|message| api_failure(operation, StatusCode::BAD_REQUEST, message))?;
     info!(
         target: "rtl_adsb::api",
-        operation = "radio.tune",
+        operation,
         frequency_hz = config.frequency_hz,
         modulation = ?config.modulation,
         "API request"
     );
 
-    let result = tokio::task::spawn_blocking(move || receiver.activate_radio(config))
-        .await
-        .map_err(|error| {
-            api_failure(
-                "radio.tune",
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("receiver switch failed: {error}"),
-            )
-        })?;
+    let result = tokio::task::spawn_blocking(move || {
+        if spectrum {
+            receiver.activate_spectrum(config)
+        } else {
+            receiver.activate_radio(config)
+        }
+    })
+    .await
+    .map_err(|error| {
+        api_failure(
+            operation,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("receiver switch failed: {error}"),
+        )
+    })?;
     let status = result
-        .map_err(|message| api_failure("radio.tune", StatusCode::SERVICE_UNAVAILABLE, message))?;
+        .map_err(|message| api_failure(operation, StatusCode::SERVICE_UNAVAILABLE, message))?;
     info!(
         target: "rtl_adsb::api",
-        operation = "radio.tune",
+        operation,
         mode = ?status.mode,
         frequency_hz = status.radio.frequency_hz,
         modulation = ?status.radio.modulation,

@@ -34,6 +34,19 @@ pub enum TunerMode {
     Radar,
     Maritime,
     Radio,
+    Spectrum,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct RadioModuleState {
+    pub config: RadioConfig,
+    pub settings: RadioSettings,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct RadioModules {
+    pub radio: RadioModuleState,
+    pub spectrum: RadioModuleState,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -41,6 +54,7 @@ pub struct TunerStatus {
     pub mode: TunerMode,
     pub radio: RadioConfig,
     pub settings: RadioSettings,
+    pub radio_modules: RadioModules,
     pub tracking: &'static TrackingType,
     pub sdr_enabled: bool,
 }
@@ -50,6 +64,8 @@ struct ControllerInner {
     flight_worker: Option<worker::WorkerGuard>,
     maritime_worker: Option<maritime_worker::WorkerGuard>,
     radio_worker: Option<RadioWorkerGuard>,
+    radio_module: RadioModuleState,
+    spectrum_module: RadioModuleState,
 }
 
 #[derive(Clone)]
@@ -131,10 +147,22 @@ impl TunerController {
         if sdr_enabled {
             radio.set_config(initial_radio_config);
         }
+        let radio_module = RadioModuleState {
+            config: radio.config(),
+            settings: radio.settings(),
+        };
+        let spectrum_module = RadioModuleState {
+            config: RadioConfig::spectrum_default(),
+            settings: RadioSettings::default(),
+        };
         let initial_status = TunerStatus {
             mode: TunerMode::Radar,
             radio: radio.config(),
             settings: radio.settings(),
+            radio_modules: RadioModules {
+                radio: radio_module,
+                spectrum: spectrum_module,
+            },
             tracking: tracking_type,
             sdr_enabled,
         };
@@ -163,6 +191,8 @@ impl TunerController {
             flight_worker,
             maritime_worker: None,
             radio_worker: None,
+            radio_module,
+            spectrum_module,
         };
 
         info!(
@@ -193,11 +223,15 @@ impl TunerController {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn status_for(&self, mode: TunerMode) -> TunerStatus {
+    fn status_for(&self, inner: &ControllerInner) -> TunerStatus {
         TunerStatus {
-            mode,
+            mode: inner.mode,
             radio: self.radio.config(),
             settings: self.radio.settings(),
+            radio_modules: RadioModules {
+                radio: inner.radio_module,
+                spectrum: inner.spectrum_module,
+            },
             tracking: self.tracking_type,
             sdr_enabled: self.sdr_enabled,
         }
@@ -205,7 +239,7 @@ impl TunerController {
 
     pub fn status(&self) -> TunerStatus {
         let inner = self.lock_inner();
-        self.status_for(inner.mode)
+        self.status_for(&inner)
     }
 
     fn active_worker_running(inner: &ControllerInner) -> bool {
@@ -218,7 +252,7 @@ impl TunerController {
                 .maritime_worker
                 .as_ref()
                 .is_some_and(maritime_worker::WorkerGuard::is_running),
-            TunerMode::Radio => inner
+            TunerMode::Radio | TunerMode::Spectrum => inner
                 .radio_worker
                 .as_ref()
                 .is_some_and(RadioWorkerGuard::is_running),
@@ -262,19 +296,24 @@ impl TunerController {
                     self.receiver_events.reporter(),
                 ));
             }
-            TunerMode::Radio => {
-                let config = self.radio.config();
-                let settings = self.radio.settings();
+            TunerMode::Radio | TunerMode::Spectrum => {
+                let module = match inner.mode {
+                    TunerMode::Radio => inner.radio_module,
+                    TunerMode::Spectrum => inner.spectrum_module,
+                    _ => unreachable!("radio worker mode must be Radio or Spectrum"),
+                };
+                self.radio.set_config(module.config);
+                self.radio.set_settings(module.settings);
                 let samples = subscribe_tuning(
                     &self.rtl_session,
                     RADIO_SAMPLE_RATE,
-                    settings.gain_tenths_db,
-                    config.frequency_hz as u32,
+                    module.settings.gain_tenths_db,
+                    module.config.frequency_hz as u32,
                 )?;
                 inner.radio_worker = Some(RadioWorkerGuard::start(
                     self.radio.clone(),
-                    config,
-                    settings,
+                    module.config,
+                    module.settings,
                     samples,
                     self.rtl_session.clone(),
                     self.receiver_events.reporter(),
@@ -310,7 +349,7 @@ impl TunerController {
             return Err(error);
         }
 
-        let status = self.status_for(inner.mode);
+        let status = self.status_for(&inner);
         self.receiver_events.publish_success(status.clone());
         Ok(status)
     }
@@ -344,39 +383,56 @@ impl TunerController {
         self.receiver_events.reporter()
     }
 
-    pub fn activate_radio(&self, config: RadioConfig) -> Result<TunerStatus, String> {
+    fn activate_radio_module(
+        &self,
+        target_mode: TunerMode,
+        config: RadioConfig,
+    ) -> Result<TunerStatus, String> {
         validate_radio_config(&config)?;
         debug!(
             target: "rtl_adsb::tuner",
             frequency_hz = config.frequency_hz,
             modulation = ?config.modulation,
-            "activating radio profile"
+            mode = ?target_mode,
+            "activating receiver profile"
         );
 
         let mut inner = self.lock_inner();
-        let previous_modulation = self.radio.config().modulation;
-        let mut settings = self.radio.settings();
-        if config.modulation != previous_modulation {
+        let mut module = match target_mode {
+            TunerMode::Radio => inner.radio_module,
+            TunerMode::Spectrum => inner.spectrum_module,
+            _ => return Err("only Radio and Spectrum can use this receiver".to_owned()),
+        };
+        let mut settings = module.settings;
+        if config.modulation != module.config.modulation {
             settings.bandwidth_hz = None;
         }
         if config.modulation == Modulation::Wfm {
             settings.noise_suppression = false;
         }
         validate_radio_settings(&settings, config.modulation)?;
+        module.config = config;
+        module.settings = settings;
+        match target_mode {
+            TunerMode::Radio => inner.radio_module = module,
+            TunerMode::Spectrum => inner.spectrum_module = module,
+            _ => unreachable!("radio worker mode must be Radio or Spectrum"),
+        }
 
-        if inner.mode != TunerMode::Radio && self.sdr_enabled {
+        if inner.mode != target_mode && self.sdr_enabled {
             self.rtl_session.ensure_started()?;
         }
 
         self.radio.set_config(config);
         self.radio.set_settings(settings);
 
-        if inner.mode == TunerMode::Radio {
+        if inner.mode == target_mode {
             self.recover_active_worker(&mut inner)?;
-            let status = self.status_for(TunerMode::Radio);
+            let status = self.status_for(&inner);
             self.receiver_events.publish_success(status.clone());
             debug!(
                 target: "rtl_adsb::tuner",
+                mode = ?target_mode,
                 frequency_hz = config.frequency_hz,
                 modulation = ?config.modulation,
                 "updating active radio worker"
@@ -398,8 +454,8 @@ impl TunerController {
         } else {
             None
         };
-        inner.mode = TunerMode::Radio;
-        let status = self.status_for(TunerMode::Radio);
+        inner.mode = target_mode;
+        let status = self.status_for(&inner);
         self.receiver_events.publish_success(status.clone());
         if let Some(samples) = samples {
             inner.radio_worker = Some(RadioWorkerGuard::start(
@@ -415,47 +471,70 @@ impl TunerController {
         Ok(status)
     }
 
-    pub fn set_modulation(&self, modulation: Modulation) -> Result<TunerStatus, String> {
-        let inner = self.lock_inner();
-        if inner.mode != TunerMode::Radio {
-            return Err("switch to Radio mode before changing modulation".to_owned());
-        }
+    pub fn activate_radio(&self, config: RadioConfig) -> Result<TunerStatus, String> {
+        self.activate_radio_module(TunerMode::Radio, config)
+    }
 
-        let mut config = self.radio.config();
-        if config.modulation == modulation {
-            return Ok(self.status_for(TunerMode::Radio));
+    pub fn activate_spectrum(&self, config: RadioConfig) -> Result<TunerStatus, String> {
+        self.activate_radio_module(TunerMode::Spectrum, config)
+    }
+
+    pub fn set_modulation(&self, modulation: Modulation) -> Result<TunerStatus, String> {
+        let mut inner = self.lock_inner();
+        let target_mode = inner.mode;
+        let mut module = match target_mode {
+            TunerMode::Radio => inner.radio_module,
+            TunerMode::Spectrum => inner.spectrum_module,
+            _ => {
+                return Err(
+                    "switch to Radio or Spectrum mode before changing modulation".to_owned(),
+                );
+            }
+        };
+        if module.config.modulation == modulation {
+            return Ok(self.status_for(&inner));
         }
         debug!(
             target: "rtl_adsb::tuner",
             modulation = ?modulation,
             "changing radio modulation"
         );
-        config.modulation = modulation;
-        let mut settings = self.radio.settings();
-        settings.bandwidth_hz = None;
+        module.config.modulation = modulation;
+        module.settings.bandwidth_hz = None;
         if modulation == Modulation::Wfm {
-            settings.noise_suppression = false;
+            module.settings.noise_suppression = false;
         }
-        validate_radio_config(&config)?;
-        validate_radio_settings(&settings, modulation)?;
-        self.radio.set_config(config);
-        self.radio.set_settings(settings);
-        let status = self.status_for(TunerMode::Radio);
+        validate_radio_config(&module.config)?;
+        validate_radio_settings(&module.settings, modulation)?;
+        match target_mode {
+            TunerMode::Radio => inner.radio_module = module,
+            TunerMode::Spectrum => inner.spectrum_module = module,
+            _ => unreachable!("radio worker mode must be Radio or Spectrum"),
+        }
+        self.radio.set_config(module.config);
+        self.radio.set_settings(module.settings);
+        let status = self.status_for(&inner);
         self.receiver_events.publish_success(status.clone());
         if let Some(worker) = &inner.radio_worker {
-            worker.update(config, settings);
+            worker.update(module.config, module.settings);
         }
         Ok(status)
     }
 
     pub fn set_settings(&self, settings: RadioSettings) -> Result<TunerStatus, String> {
-        let inner = self.lock_inner();
-        if inner.mode != TunerMode::Radio {
-            return Err("switch to Radio mode before changing reception settings".to_owned());
-        }
-
-        let config = self.radio.config();
-        validate_radio_settings(&settings, config.modulation)?;
+        let mut inner = self.lock_inner();
+        let target_mode = inner.mode;
+        let mut module = match target_mode {
+            TunerMode::Radio => inner.radio_module,
+            TunerMode::Spectrum => inner.spectrum_module,
+            _ => {
+                return Err(
+                    "switch to Radio or Spectrum mode before changing reception settings"
+                        .to_owned(),
+                );
+            }
+        };
+        validate_radio_settings(&settings, module.config.modulation)?;
         debug!(
             target: "rtl_adsb::tuner",
             gain_tenths_db = ?settings.gain_tenths_db,
@@ -465,11 +544,17 @@ impl TunerController {
             noise_suppression = settings.noise_suppression,
             "changing radio reception settings"
         );
+        module.settings = settings;
+        match target_mode {
+            TunerMode::Radio => inner.radio_module = module,
+            TunerMode::Spectrum => inner.spectrum_module = module,
+            _ => unreachable!("radio worker mode must be Radio or Spectrum"),
+        }
         self.radio.set_settings(settings);
-        let status = self.status_for(TunerMode::Radio);
+        let status = self.status_for(&inner);
         self.receiver_events.publish_success(status.clone());
         if let Some(worker) = &inner.radio_worker {
-            worker.update(config, settings);
+            worker.update(module.config, settings);
         }
         Ok(status)
     }
@@ -478,7 +563,7 @@ impl TunerController {
         let mut inner = self.lock_inner();
         if inner.mode == TunerMode::Radar {
             self.recover_active_worker(&mut inner)?;
-            let status = self.status_for(TunerMode::Radar);
+            let status = self.status_for(&inner);
             self.receiver_events.publish_success(status.clone());
             return Ok(status);
         }
@@ -498,7 +583,7 @@ impl TunerController {
             None
         };
         inner.mode = TunerMode::Radar;
-        let status = self.status_for(TunerMode::Radar);
+        let status = self.status_for(&inner);
         self.receiver_events.publish_success(status.clone());
         if let Some(samples) = samples {
             inner.flight_worker = Some(worker::WorkerGuard::start(
@@ -516,7 +601,7 @@ impl TunerController {
         let mut inner = self.lock_inner();
         if inner.mode == TunerMode::Maritime {
             self.recover_active_worker(&mut inner)?;
-            let status = self.status_for(TunerMode::Maritime);
+            let status = self.status_for(&inner);
             self.receiver_events.publish_success(status.clone());
             return Ok(status);
         }
@@ -535,7 +620,7 @@ impl TunerController {
             None
         };
         inner.mode = TunerMode::Maritime;
-        let status = self.status_for(TunerMode::Maritime);
+        let status = self.status_for(&inner);
         self.receiver_events.publish_success(status.clone());
         if let Some(samples) = samples {
             inner.maritime_worker = Some(maritime_worker::WorkerGuard::start(
