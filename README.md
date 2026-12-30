@@ -578,10 +578,13 @@ src/maritime/         Maritime AIS profile
   tracker.rs          MMSI grouping, pruning and stale marking
   worker.rs           Maritime worker loop
 src/radio/            Analog radio feature
+  mod.rs              Radio module preset and exports
   model.rs            Modulation, config, settings and validation
   state.rs            Shared radio state and audio/spectrum broadcast channels
   dsp.rs              Demodulator, decimator, spectrum, SNR, de-emphasis and RNNoise
   worker.rs           Radio worker loop and tuning updates
+src/spectrum/         RF spectrum feature
+  mod.rs              Spectrum module preset; shares IQ/FFT processing with Radio
 src/catalogue/        Frequency catalogue feature
   model.rs            Catalogue query and response DTOs
   store.rs            SQLite schema, migrations and queries

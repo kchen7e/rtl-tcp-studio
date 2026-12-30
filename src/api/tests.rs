@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use crate::{
     catalogue::CatalogueState,
     client::ClientGate,
-    radio::{Modulation, RadioConfig, RadioState},
+    radio::{self, Modulation, RadioConfig, RadioState},
     tuner::TunerController,
 };
 
@@ -25,8 +25,8 @@ use crate::maritime::model::{ContactKind, VesselUpdate};
 const TEST_CLIENT_TOKEN: &str = "test-client-token";
 
 fn test_controller() -> TunerController {
-    let radio = RadioState::new(RadioConfig::default());
-    TunerController::new(FlightTracker::new(), radio, false, RadioConfig::default())
+    let radio = RadioState::new(radio::DEFAULT_CONFIG);
+    TunerController::new(FlightTracker::new(), radio, false, radio::DEFAULT_CONFIG)
 }
 
 async fn inject_test_client_token(mut request: Request<Body>, next: Next) -> Response {

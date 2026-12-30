@@ -7,6 +7,7 @@ mod flight;
 mod hardware;
 mod maritime;
 mod radio;
+mod spectrum;
 mod tuner;
 
 use std::{env, error::Error, io::IsTerminal, net::SocketAddr, path::PathBuf};
@@ -17,11 +18,8 @@ use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
 use crate::{
-    catalogue::CatalogueState,
-    client::ClientGate,
-    flight::tracker::FlightTracker,
-    radio::{RadioConfig, RadioState},
-    tuner::TunerController,
+    catalogue::CatalogueState, client::ClientGate, flight::tracker::FlightTracker,
+    radio::RadioState, tuner::TunerController,
 };
 
 pub fn init_tracing() {
@@ -95,8 +93,8 @@ pub async fn start_backend(config: BackendConfig) -> Result<Backend, Box<dyn Err
     }
 
     let radar = FlightTracker::new();
-    let radio = RadioState::new(RadioConfig::default());
-    let tuner = TunerController::new(radar, radio, config.sdr_enabled, RadioConfig::default());
+    let radio = RadioState::new(radio::DEFAULT_CONFIG);
+    let tuner = TunerController::new(radar, radio, config.sdr_enabled, radio::DEFAULT_CONFIG);
     let catalogue = CatalogueState::open(&config.catalogue_path).map_err(std::io::Error::other)?;
     let client_gate = ClientGate::new();
 

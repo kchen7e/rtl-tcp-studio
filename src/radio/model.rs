@@ -57,24 +57,6 @@ pub struct RadioConfig {
     pub modulation: Modulation,
 }
 
-impl Default for RadioConfig {
-    fn default() -> Self {
-        Self {
-            frequency_hz: 90_900_000,
-            modulation: Modulation::Wfm,
-        }
-    }
-}
-
-impl RadioConfig {
-    pub fn spectrum_default() -> Self {
-        Self {
-            frequency_hz: 433_920_000,
-            modulation: Modulation::Am,
-        }
-    }
-}
-
 pub const TUNER_GAIN_TENTHS_DB: [u16; 29] = [
     0, 9, 14, 27, 37, 77, 87, 125, 144, 157, 166, 197, 207, 229, 254, 280, 297, 328, 338, 364, 372,
     386, 402, 421, 434, 439, 445, 480, 496,

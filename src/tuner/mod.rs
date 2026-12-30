@@ -22,6 +22,7 @@ use crate::{
         Modulation, RADIO_SAMPLE_RATE, RadioConfig, RadioSettings, RadioState, RadioWorkerGuard,
         validate_radio_config, validate_radio_settings,
     },
+    spectrum,
 };
 
 mod events;
@@ -152,7 +153,7 @@ impl TunerController {
             settings: radio.settings(),
         };
         let spectrum_module = RadioModuleState {
-            config: RadioConfig::spectrum_default(),
+            config: spectrum::DEFAULT_CONFIG,
             settings: RadioSettings::default(),
         };
         let initial_status = TunerStatus {

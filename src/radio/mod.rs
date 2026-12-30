@@ -9,6 +9,11 @@ pub use model::*;
 pub use state::RadioState;
 pub use worker::RadioWorkerGuard;
 
+pub const DEFAULT_CONFIG: RadioConfig = RadioConfig {
+    frequency_hz: 90_900_000,
+    modulation: Modulation::Wfm,
+};
+
 #[cfg(test)]
 mod tests {
     use std::f32::consts::TAU;

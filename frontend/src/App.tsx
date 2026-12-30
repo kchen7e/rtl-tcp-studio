@@ -27,7 +27,9 @@ import { LocationControl } from './LocationControl'
 import { FlightModule } from './modules/FlightModule'
 import { MaritimeModule } from './modules/MaritimeModule'
 import { RadioModule } from './modules/RadioModule'
+import { DEFAULT_RADIO_CONFIG } from './modules/radio-config'
 import { SpectrumModule } from './modules/SpectrumModule'
+import { DEFAULT_SPECTRUM_CONFIG } from './modules/spectrum-config'
 import {
   formatFrequency,
   getModulationOption,
@@ -46,16 +48,6 @@ import {
   useReceiverConnection,
   useReceiverConnectionController,
 } from './useReceiverConnection'
-
-const DEFAULT_RADIO_CONFIG: RadioConfig = {
-  frequency_hz: 90_900_000,
-  modulation: 'wfm',
-}
-
-const DEFAULT_SPECTRUM_CONFIG: RadioConfig = {
-  frequency_hz: 433_920_000,
-  modulation: 'am',
-}
 
 const DEFAULT_RADIO_SETTINGS: RadioSettings = {
   gain_tenths_db: null,
