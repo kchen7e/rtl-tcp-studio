@@ -24,8 +24,13 @@ use crate::{
 };
 
 pub fn init_tracing() {
+    let default_filter = if cfg!(debug_assertions) {
+        "info,rtl_adsb=debug"
+    } else {
+        "info"
+    };
     let filter =
-        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info,rtl_adsb=debug"));
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_filter));
     let _ = tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(std::io::stderr)

@@ -150,9 +150,11 @@ including the control and audio WebSockets.
 
 The backend writes structured logs to standard error. Each entry includes a UTC
 timestamp, level, module target and fields; normal API output is not sent to
-standard output. The default filter is `info,rtl_adsb=debug`, so receiver state
-changes and internal receiver steps are both visible. Set `RUST_LOG` to override
-it, for example `RUST_LOG=rtl_adsb=warn cargo run`.
+standard output. Debug builds default to `info,rtl_adsb=debug`, while release
+builds default to `info`, so receiver state changes remain visible without
+unnecessary internal logs in production. Set `RUST_LOG` to override either,
+for example `RUST_LOG=rtl_adsb=warn cargo run` or
+`RUST_LOG=rtl_adsb=debug cargo run --release`.
 
 The logging levels follow the API boundary and failure-handling path:
 
@@ -547,7 +549,7 @@ The in-memory aircraft and AIS contact lists reset when the backend restarts.
 | `RADAR_RTL_TCP_BIN` | unset | Explicit `rtl_tcp` executable path; otherwise `PATH` and common install locations are searched |
 | `RADAR_API_TARGET` | `http://127.0.0.1:8000` | Vite development proxy target |
 | `RADAR_CATALOGUE_DB` | `data/catalogue.sqlite3` | SQLite catalogue path |
-| `RUST_LOG` | `info,rtl_adsb=debug` | `tracing` filter for backend logs written to standard error |
+| `RUST_LOG` | `info` (release); `info,rtl_adsb=debug` (debug builds) | `tracing` filter for backend logs written to standard error |
 
 ## Checks
 
