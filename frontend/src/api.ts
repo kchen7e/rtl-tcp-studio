@@ -4,6 +4,8 @@ import type {
   Modulation,
   RadioConfig,
   RadioSettings,
+  RadarReferenceModule,
+  RadarReferencesResponse,
   ReceiverStatus,
   SpectrumConfig,
   SpectrumSettings,
@@ -11,6 +13,7 @@ import type {
 import { getActiveClientToken } from './client-session'
 
 const RECEIVER_REQUEST_TIMEOUT_MS = 15_000
+const GEODATA_REQUEST_TIMEOUT_MS = 140_000
 
 async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers)
@@ -60,6 +63,41 @@ async function receiverRequest<T>(
 
 export function fetchReceiverStatus(): Promise<ReceiverStatus> {
   return receiverRequest<ReceiverStatus>('/api/receiver/status')
+}
+
+export function fetchRadarReferences(
+  request: {
+    module: RadarReferenceModule
+    latitude: number
+    longitude: number
+    range_km: number
+  },
+  signal?: AbortSignal,
+): Promise<RadarReferencesResponse> {
+  const controller = new AbortController()
+  let timedOut = false
+  const timeout = window.setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, GEODATA_REQUEST_TIMEOUT_MS)
+  const abortFromCaller = () => controller.abort()
+  if (signal?.aborted) controller.abort()
+  else signal?.addEventListener('abort', abortFromCaller, { once: true })
+
+  return apiRequest<RadarReferencesResponse>('/api/geodata/references', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(request),
+    signal: controller.signal,
+  })
+    .catch((error) => {
+      if (timedOut) throw new Error('Geodata request timed out.')
+      throw error
+    })
+    .finally(() => {
+      window.clearTimeout(timeout)
+      signal?.removeEventListener('abort', abortFromCaller)
+    })
 }
 
 export function tuneRadio(config: RadioConfig): Promise<ReceiverStatus> {

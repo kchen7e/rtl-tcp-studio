@@ -23,6 +23,7 @@ Canvas drawing.
 - Node.js and pnpm
 - `rtl_tcp` from librtlsdr
 - An RTL-SDR receiver for live data
+- Network access to the geodata service for reference labels in a new area
 
 ## Build and run
 
@@ -100,7 +101,7 @@ The Tauri hook builds the frontend first. On macOS this produces:
 
 ```text
 target/release/bundle/macos/RTL-TCP Studio.app
-target/release/bundle/dmg/RTL-TCP Studio_0.1.0_<arch>.dmg
+target/release/bundle/dmg/RTL-TCP Studio_1.0.0_<arch>.dmg
 ```
 
 For a development launch, build the frontend once and run:
@@ -160,8 +161,8 @@ The logging levels follow the API boundary and failure-handling path:
 
 - **INFO** records each receiver-changing API request and its result: Radio and
   Spectrum tune, Radio modulation change, Radio and Spectrum settings changes,
-  Flight/Maritime activation, and catalogue refresh. It also records the
-  initial receiver profile and shutdown.
+  Flight/Maritime activation, radar reference requests, and catalogue refresh.
+  It also records the initial receiver profile and shutdown.
 - **DEBUG** records internal tuner, `rtl_tcp`, hardware and worker steps,
   read-only API requests, control-session and stream lifecycles, and normal
   worker activity. Periodic snapshot ticks are not logged.
@@ -346,10 +347,10 @@ activation) time out after 15 seconds, so a failed request clears the
 ## Location
 
 The radar centre, the **You** marker and aircraft distances use the browser's
-observer position rather than a fixed Coomera location. Fixed geographic
-references such as Brisbane and Surfers Paradise remain at their absolute
-coordinates. The header location control shows the current position source and
-opens the location settings popover.
+observer position rather than a fixed location. Radar reference labels are
+loaded from the backend's local geodata cache for that position. The header
+location control shows the current position source and opens the location
+settings popover.
 
 - **Use my location** requests one current position from the browser with
   `getCurrentPosition()` and applies it once. It does not watch or track the
@@ -360,7 +361,9 @@ opens the location settings popover.
 - The last device or manual position is saved in browser `localStorage`. After a
   reload it is labelled **Last known**.
 - **Reset** restores the Coomera fallback.
-- The location is kept in the browser and is not sent to the backend.
+- The observer coordinates are sent to the local backend to query the radar
+  reference cache. When the cache must be refreshed, they are sent to the
+  configured geodata service, which is Overpass by default.
 
 Browser geolocation needs permission and a secure context. `http://127.0.0.1`
 and `localhost` qualify; accessing the UI from another device over plain LAN
@@ -368,6 +371,42 @@ HTTP normally does not, so that setup needs HTTPS. Fix accuracy depends on the
 device and browser: phone GNSS outdoors is typically metre-scale, while laptop
 Wi-Fi positioning can be off by hundreds of metres. Use the receiver and antenna
 location when it differs from the device viewing the UI.
+
+## Radar reference geodata
+
+Radar labels are dynamic and observer-relative. Flight references and Maritime
+references live in separate SQLite tables in the same database as the frequency
+catalogue:
+
+- `geo_flight_places`: airports, cities, towns, villages, suburbs, quarters and
+  neighbourhoods.
+- `geo_maritime_places`: harbours, ports, marinas, cities and towns.
+- `geo_fetch_state`: one cache-state row per module (`flight`, `maritime`)
+  recording the last successful fetch centre, fetch radius, timestamp and
+  source version. It is not an operation log.
+
+Reference data is fetched from the OpenStreetMap Overpass API by default
+(`RADAR_GEODATA_URL` overrides the endpoint). A module is refreshed when:
+
+- it has no successful fetch state;
+- the observer has moved more than **500 m** from the last fetch centre;
+- any cached row lies outside the stored **200.5 km** fetch radius; or
+- the stored source version no longer matches the current importer.
+
+The 200.5 km radius is the maximum **200 km** radar range plus the 500 m
+movement tolerance. A successful refresh replaces that module's rows in a
+transaction and updates its fetch-state row. If the request fails, the previous
+cache is retained and the radar shows **Reference labels unavailable**. An
+empty area such as open ocean is a valid cached result and does not trigger
+repeated downloads.
+
+The selected radar range (25, 50, 100 or 200 km) filters the cached points with
+haversine distance. Results are ordered by importance and distance, duplicate
+names are suppressed, and at most 12 labels are returned per module.
+
+OpenStreetMap reference data is © OpenStreetMap contributors and is available
+under the Open Database Licence. The app displays this attribution over each
+radar scope.
 
 ## Tracking types and protocol registry
 
@@ -531,6 +570,11 @@ station is on air.
 - `GET /api/catalogue` returns catalogue entries, facets and source status.
   Optional query parameters are `service`, `region`, `country`, `q` and `limit`.
 - `POST /api/catalogue/refresh` downloads and replaces the public catalogue data.
+- `POST /api/geodata/references` accepts `module` (`flight` or `maritime`),
+  `latitude`, `longitude` and `range_km` (maximum 200). It ensures that module's
+  cache is current, then returns `references`, `updated` and
+  `fetch_radius_km`. Each reference contains `name`, `latitude`, `longitude`
+  and `kind`.
 
 All routes except `/api/health` and `/api/control` require the active
 `X-Client-Token` header or `client` query token. Requests without the current
@@ -549,6 +593,7 @@ The in-memory aircraft and AIS contact lists reset when the backend restarts.
 | `RADAR_RTL_TCP_BIN` | unset | Explicit `rtl_tcp` executable path; otherwise `PATH` and common install locations are searched |
 | `RADAR_API_TARGET` | `http://127.0.0.1:8000` | Vite development proxy target |
 | `RADAR_CATALOGUE_DB` | `data/catalogue.sqlite3` | SQLite catalogue path |
+| `RADAR_GEODATA_URL` | `https://overpass-api.de/api/interpreter` | Overpass-compatible endpoint for radar reference data |
 | `RUST_LOG` | `info` (release); `info,rtl_adsb=debug` (debug builds) | `tracing` filter for backend logs written to standard error |
 
 ## Checks
@@ -570,7 +615,12 @@ src/main.rs           Environment loading, wiring, listener and graceful shutdow
 src/lib.rs            Reusable embedded backend server API
 src/client.rs         Single-client ownership gate and per-tab session token
 src/dsp.rs            Shared IQ normalisation and FFT analysis
-src/api/              HTTP/WebSocket/control handlers only (flight, maritime, radio, catalogue, tuner, tracking, control)
+src/geo/              Observer-relative radar references
+  mod.rs              Fetch radius, movement tolerance and module exports
+  model.rs            Reference requests, responses and error types
+  service.rs          SQLite cache rules, range filtering and ranking
+  source.rs           Overpass query construction and response parsing
+src/api/              HTTP/WebSocket/control handlers only (flight, maritime, radio, catalogue, geodata, tuner, tracking, control)
 src/tuner/            The single-tuner coordinator: mode switching, workers, shutdown signal
 src/hardware/         App-owned rtl_tcp process, persistent TCP session, sample fan-out and tuning commands
 src-tauri/            Tauri v2 desktop shell, window/tray lifecycle and bundle configuration

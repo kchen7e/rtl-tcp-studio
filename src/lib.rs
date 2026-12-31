@@ -5,6 +5,7 @@ mod catalogue;
 mod client;
 mod dsp;
 mod flight;
+mod geo;
 mod hardware;
 mod maritime;
 mod radio;
@@ -19,7 +20,7 @@ use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
 use crate::{
-    catalogue::CatalogueState, client::ClientGate, flight::tracker::FlightTracker,
+    catalogue::CatalogueState, client::ClientGate, flight::tracker::FlightTracker, geo::GeoState,
     radio::RadioState, tuner::TunerController,
 };
 
@@ -102,9 +103,10 @@ pub async fn start_backend(config: BackendConfig) -> Result<Backend, Box<dyn Err
     let radio = RadioState::new(radio::DEFAULT_CONFIG);
     let tuner = TunerController::new(radar, radio, config.sdr_enabled, radio::DEFAULT_CONFIG);
     let catalogue = CatalogueState::open(&config.catalogue_path).map_err(std::io::Error::other)?;
+    let geo = GeoState::open(&config.catalogue_path).map_err(std::io::Error::other)?;
     let client_gate = ClientGate::new();
 
-    let app = api::router(tuner.clone(), catalogue, client_gate)
+    let app = api::router(tuner.clone(), catalogue, geo, client_gate)
         .fallback_service(ServeDir::new(&config.web_directory));
 
     let listener = tokio::net::TcpListener::bind(config.address).await?;

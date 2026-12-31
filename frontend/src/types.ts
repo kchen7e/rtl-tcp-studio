@@ -156,6 +156,21 @@ export interface SpectrumFrame {
   bins: number[]
 }
 
+export type RadarReferenceModule = 'flight' | 'maritime'
+
+export interface RadarReference {
+  name: string
+  latitude: number
+  longitude: number
+  kind: string
+}
+
+export interface RadarReferencesResponse {
+  references: RadarReference[]
+  updated: boolean
+  fetch_radius_km: number
+}
+
 export type ControlView = 'flight' | 'maritime' | 'radio' | 'spectrum'
 
 export type ControlMessage =

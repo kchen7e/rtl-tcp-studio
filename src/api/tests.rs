@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use crate::{
     catalogue::CatalogueState,
     client::ClientGate,
+    geo::GeoState,
     radio::{self, Modulation, RadioConfig, RadioState},
     tuner::TunerController,
 };
@@ -39,9 +40,10 @@ async fn inject_test_client_token(mut request: Request<Body>, next: Next) -> Res
 
 fn test_router(controller: TunerController) -> Router {
     let catalogue = CatalogueState::open_in_memory().unwrap();
+    let geo = GeoState::open_in_memory().unwrap();
     let gate = ClientGate::new();
     assert!(gate.force_acquire(TEST_CLIENT_TOKEN));
-    router(controller, catalogue, gate).layer(middleware::from_fn(inject_test_client_token))
+    router(controller, catalogue, geo, gate).layer(middleware::from_fn(inject_test_client_token))
 }
 
 #[tokio::test]
@@ -98,6 +100,7 @@ async fn protected_api_requires_the_active_client_token() {
     let app = router(
         test_controller(),
         CatalogueState::open_in_memory().unwrap(),
+        GeoState::open_in_memory().unwrap(),
         gate,
     );
 
@@ -343,6 +346,35 @@ async fn receiver_retry_endpoint_returns_the_current_status() {
     let payload: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(payload["mode"], "radar");
     assert_eq!(payload["sdr_enabled"], false);
+}
+
+#[tokio::test]
+async fn geodata_references_reject_an_out_of_range_radius() {
+    let app = test_router(test_controller());
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/geodata/references")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "module": "flight",
+                        "latitude": -27.86,
+                        "longitude": 153.31,
+                        "range_km": 201,
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let payload: Value = serde_json::from_slice(&body).unwrap();
+    assert!(payload["error"].as_str().unwrap().contains("range_km"));
 }
 
 #[tokio::test]

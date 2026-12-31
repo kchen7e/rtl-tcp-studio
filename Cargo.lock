@@ -3387,6 +3387,7 @@ dependencies = [
  "rustls-platform-verifier",
  "serde",
  "serde_json",
+ "serde_urlencoded",
  "sync_wrapper",
  "tokio",
  "tokio-rustls",
@@ -3454,7 +3455,7 @@ dependencies = [
 
 [[package]]
 name = "rtl-adsb"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "ais",
  "axum",
@@ -3482,7 +3483,7 @@ dependencies = [
 
 [[package]]
 name = "rtl-tcp-studio-desktop"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rtl-adsb",
  "rusqlite",

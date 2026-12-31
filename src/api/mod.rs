@@ -9,11 +9,12 @@ use axum::{
 use serde_json::{Value, json};
 use tracing::{debug, error, warn};
 
-use crate::{catalogue::CatalogueState, client::ClientGate, tuner::TunerController};
+use crate::{catalogue::CatalogueState, client::ClientGate, geo::GeoState, tuner::TunerController};
 
 use catalogue::{get_catalogue, refresh_catalogue};
 use control::{control_socket, require_client};
 use flight::get_planes;
+use geodata::get_radar_references;
 use maritime::get_vessels;
 use radio::{
     radio_audio_socket, set_radio_modulation, set_radio_settings, set_spectrum_settings,
@@ -25,6 +26,7 @@ use tuner::{activate_flight, activate_maritime, get_status, retry_receiver};
 mod catalogue;
 mod control;
 mod flight;
+mod geodata;
 mod maritime;
 mod radio;
 mod tracking;
@@ -65,6 +67,7 @@ fn api_failure(
 pub fn router(
     receiver: TunerController,
     catalogue: CatalogueState,
+    geo: GeoState,
     client_gate: ClientGate,
 ) -> Router {
     let protected = Router::new()
@@ -83,9 +86,11 @@ pub fn router(
         .route("/api/radio/audio", get(radio_audio_socket))
         .route("/api/catalogue", get(get_catalogue))
         .route("/api/catalogue/refresh", post(refresh_catalogue))
+        .route("/api/geodata/references", post(get_radar_references))
         .layer(middleware::from_fn(require_client))
         .with_state(receiver.clone())
         .layer(Extension(catalogue))
+        .layer(Extension(geo))
         .layer(Extension(client_gate.clone()));
     let control = Router::new()
         .route("/api/health", get(health))

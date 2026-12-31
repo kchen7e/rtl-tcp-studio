@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { CircleAlert } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
@@ -18,10 +18,11 @@ import {
 import { AircraftTable } from '../AircraftTable'
 import { OtherContactsTable } from '../OtherContactsTable'
 import { RadarCanvas } from '../RadarCanvas'
+import { RadarReferenceOverlay } from '../RadarReferenceOverlay'
 import { ReceiverNotice } from '../ReceiverNotice'
 import { aircraftRadarPlot } from '../flight-radar'
-import { flightReferences } from '../radar-geometry'
 import { useReceiverConnection } from '../useReceiverConnection'
+import { useRadarReferences } from '../useRadarReferences'
 import type {
   ObserverLocation,
   UnitSystem,
@@ -86,7 +87,11 @@ export function FlightModule({
     (plane) => plane.latitude == null || plane.longitude == null,
   )
   const radarPlot = aircraftRadarPlot(planes, selectedIcao, unitSystem)
-  const references = useMemo(() => flightReferences(observer), [observer])
+  const { references, error: referencesError } = useRadarReferences(
+    'flight',
+    observer,
+    rangeKm,
+  )
 
   return (
     <main className="flex min-h-0 flex-1 flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_clamp(400px,32vw,440px)]">
@@ -101,6 +106,7 @@ export function FlightModule({
           references={references}
           ariaLabel="Radar display showing detected aircraft relative to your receiver location"
         />
+        <RadarReferenceOverlay error={referencesError} />
 
         <div className="absolute top-3.5 right-3.5 flex items-center gap-2 rounded-lg border border-border bg-card/85 px-3 py-1.5 text-xs shadow-lg backdrop-blur-md max-sm:top-2.5 max-sm:right-2.5 max-sm:py-1 max-sm:pr-2 max-sm:pl-2.5">
           <label htmlFor="range-select" className="font-semibold">

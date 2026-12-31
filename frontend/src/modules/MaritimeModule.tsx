@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { CircleAlert, Ship } from 'lucide-react'
 
 import {
@@ -15,11 +15,12 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { RadarCanvas } from '../RadarCanvas'
+import { RadarReferenceOverlay } from '../RadarReferenceOverlay'
 import { ReceiverNotice } from '../ReceiverNotice'
 import { vesselRadarPlot } from '../maritime-radar'
-import { maritimeReferences } from '../radar-geometry'
 import { VesselDetails, VesselTable } from '../VesselTable'
 import { useReceiverConnection } from '../useReceiverConnection'
+import { useRadarReferences } from '../useRadarReferences'
 import type { ObserverLocation } from '../types'
 
 const RANGE_OPTIONS_KM = [25, 50, 100, 200]
@@ -76,7 +77,11 @@ export function MaritimeModule({
       (vessel.speed_over_ground_knots ?? 0) >= 0.5,
   ).length
   const radarPlot = vesselRadarPlot(vessels, selectedMmsi)
-  const references = useMemo(() => maritimeReferences(observer), [observer])
+  const { references, error: referencesError } = useRadarReferences(
+    'maritime',
+    observer,
+    rangeKm,
+  )
   const selectedVessel =
     selectedMmsi != null
       ? (vessels.find((vessel) => vessel.mmsi === selectedMmsi) ?? null)
@@ -156,6 +161,7 @@ export function MaritimeModule({
             references={references}
             ariaLabel="AIS radar display showing detected vessels and aids to navigation relative to your receiver location"
           />
+          <RadarReferenceOverlay error={referencesError} />
 
           <div className="absolute top-3.5 right-3.5 flex items-center gap-2 rounded-lg border border-border bg-card/85 px-3 py-1.5 text-xs shadow-lg backdrop-blur-md max-sm:top-2.5 max-sm:right-2.5 max-sm:py-1 max-sm:pr-2 max-sm:pl-2.5">
             <label htmlFor="maritime-range-select" className="font-semibold">
