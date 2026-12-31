@@ -172,7 +172,7 @@ fn classify(module: GeoModule, tags: &HashMap<String, String>) -> Option<(&'stat
         }
         GeoModule::Maritime => {
             if tags.get("harbour").is_some_and(|value| value == "yes") {
-                return Some(("harbour", 90));
+                return Some(("harbour", 80));
             }
             if tags.get("landuse").is_some_and(|value| value == "port")
                 || tags.get("industrial").is_some_and(|value| value == "port")
@@ -181,16 +181,16 @@ fn classify(module: GeoModule, tags: &HashMap<String, String>) -> Option<(&'stat
             }
             if let Some(seamark) = tags.get("seamark:type") {
                 match seamark.as_str() {
-                    "harbour" => return Some(("harbour", 80)),
-                    "marina" => return Some(("marina", 80)),
+                    "harbour" => return Some(("harbour", 75)),
+                    "marina" => return Some(("marina", 60)),
                     "port" => return Some(("port", 80)),
                     _ => {}
                 }
             }
             let place = tags.get("place")?;
             match place.as_str() {
-                "city" => Some(("city", 60)),
-                "town" => Some(("town", 50)),
+                "city" => Some(("city", 95)),
+                "town" => Some(("town", 80)),
                 _ => None,
             }
         }

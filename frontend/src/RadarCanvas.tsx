@@ -125,12 +125,71 @@ export function RadarCanvas<T>({
         context.beginPath()
         context.arc(referencePoint.x, referencePoint.y, 3.5, 0, Math.PI * 2)
         context.fill()
-        context.fillText(
-          reference.name,
-          referencePoint.x + 6,
-          referencePoint.y + 4,
-        )
       }
+
+      const occupied: Array<{
+        left: number
+        top: number
+        right: number
+        bottom: number
+      }> = []
+      const labelCandidates = [
+        { dx: 7, dy: 0, align: 'left' as const },
+        { dx: -7, dy: 0, align: 'right' as const },
+        { dx: 0, dy: -11, align: 'center' as const },
+        { dx: 0, dy: 11, align: 'center' as const },
+        { dx: 7, dy: -11, align: 'left' as const },
+        { dx: -7, dy: -11, align: 'right' as const },
+        { dx: 7, dy: 11, align: 'left' as const },
+        { dx: -7, dy: 11, align: 'right' as const },
+      ]
+      const labelHeight = 13
+      context.textBaseline = 'middle'
+      for (const reference of references) {
+        const referencePoint = project(
+          reference.latitude,
+          reference.longitude,
+        )
+        const textWidth = context.measureText(reference.name).width
+        for (const candidate of labelCandidates) {
+          const drawX = referencePoint.x + candidate.dx
+          const drawY = referencePoint.y + candidate.dy
+          const left =
+            candidate.align === 'left'
+              ? drawX
+              : candidate.align === 'right'
+                ? drawX - textWidth
+                : drawX - textWidth / 2
+          const box = {
+            left: left - 2,
+            top: drawY - labelHeight / 2 - 1,
+            right: left + textWidth + 2,
+            bottom: drawY + labelHeight / 2 + 1,
+          }
+          if (
+            box.left < 0 ||
+            box.right > bounds.width ||
+            box.top < 0 ||
+            box.bottom > bounds.height ||
+            occupied.some(
+              (other) =>
+                box.left < other.right &&
+                box.right > other.left &&
+                box.top < other.bottom &&
+                box.bottom > other.top,
+            )
+          ) {
+            continue
+          }
+          occupied.push(box)
+          context.fillStyle = reference.colour
+          context.textAlign = candidate.align
+          context.fillText(reference.name, drawX, drawY)
+          break
+        }
+      }
+      context.textAlign = 'left'
+      context.textBaseline = 'alphabetic'
 
       for (const target of plot.targets) {
         const position = plot.position(target)
